@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -38,6 +39,8 @@ func Run(args []string) int {
 		return 1
 	}
 	logger := newLogger(cfg.LogLevel)
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	logger.Info("configuration loaded",
 		"version", version.Version,
 		"port", cfg.Port,
@@ -70,51 +73,35 @@ func Run(args []string) int {
 		"request_log_retention_days", cfg.RequestLogRetentionDays,
 	)
 
-	metadataDB, err := db.Open(cfg.MetadataDBPath, db.Config{
+	databaseConfig := db.Config{
 		MmapSize:     cfg.DBMmapSize,
 		CacheSizeKB:  cfg.DBCacheSizeKB,
 		MaxOpenConns: cfg.DBMaxOpenConns,
-		// TxLockImmediate makes every transaction on this handle take SQLite's
-		// write lock at BEGIN rather than on its first write. The shared upstream
-		// pacer lease needs it: it is a read-modify-write shared with running
-		// jobs, and a deferred transaction lets two processes read the same row
-		// and race, which SQLite resolves by failing one rather than serializing.
-		//
-		// It is a property of the whole handle, so any transaction added to the
-		// metadata database later takes the write lock too, including a read-only
-		// one. A read that needs a consistent multi-statement snapshot and no lock
-		// should therefore use a separate handle.
-		TxLockImmediate: true,
-	})
+	}
+	metadataConfig := databaseConfig
+	// Serialize read-modify-write transactions for shared upstream pacer leases.
+	metadataConfig.TxLockImmediate = true
+	metadataDB, err := db.Open(cfg.MetadataDBPath, metadataConfig)
 	if err != nil {
 		logger.Error("open metadata database", "error", err)
 		return 1
 	}
 	defer metadataDB.Close()
 
-	lyricsDB, err := db.Open(cfg.LyricsDBPath, db.Config{
-		MmapSize:     cfg.DBMmapSize,
-		CacheSizeKB:  cfg.DBCacheSizeKB,
-		MaxOpenConns: cfg.DBMaxOpenConns,
-	})
+	lyricsDB, err := db.Open(cfg.LyricsDBPath, databaseConfig)
 	if err != nil {
 		logger.Error("open lyrics database", "error", err)
 		return 1
 	}
 	defer lyricsDB.Close()
 
-	coverDB, err := db.Open(cfg.CoverDBPath, db.Config{
-		MmapSize:     cfg.DBMmapSize,
-		CacheSizeKB:  cfg.DBCacheSizeKB,
-		MaxOpenConns: cfg.DBMaxOpenConns,
-	})
+	coverDB, err := db.Open(cfg.CoverDBPath, databaseConfig)
 	if err != nil {
 		logger.Error("open cover database", "error", err)
 		return 1
 	}
 	defer coverDB.Close()
 
-	ctx := context.Background()
 	if err := db.MigrateMetadata(ctx, metadataDB); err != nil {
 		logger.Error("migrate metadata database", "error", err)
 		return 1
@@ -132,39 +119,37 @@ func Run(args []string) int {
 		return 1
 	}
 
-	server, requestLogs := httpserver.NewWithLogger(cfg, metadataDB, lyricsDB, coverDB, logger)
+	server, cleanup := httpserver.NewManaged(cfg, metadataDB, lyricsDB, coverDB, logger)
+	defer cleanup()
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", server.Addr)
+	if err != nil {
+		logger.Error("listen failed", "address", server.Addr, "error", err)
+		return 1
+	}
+	defer listener.Close()
+	logger.Info("server listening", "address", listener.Addr().String())
+
 	serverErrors := make(chan error, 1)
-	go func() {
-		logger.Info("server listening", "address", server.Addr)
-		serverErrors <- server.ListenAndServe()
-	}()
-
-	shutdown := make(chan os.Signal, 1)
-	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(shutdown)
-
+	go func() { serverErrors <- server.Serve(listener) }()
 	select {
 	case err := <-serverErrors:
 		if !errors.Is(err, http.ErrServerClosed) {
+			_ = server.Close()
 			logger.Error("server failed", "error", err)
+			return 1
 		}
-	case <-shutdown:
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	case <-ctx.Done():
+		// A second signal can terminate a stuck shutdown.
+		stopSignals()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		if err := server.Shutdown(ctx); err != nil {
+		if err := server.Shutdown(shutdown); err != nil {
 			logger.Error("graceful shutdown failed", "error", err)
-		} else {
-			logger.Info("server stopped")
+			_ = server.Close()
+			return 1
 		}
-	}
-	// Flush the queued request log before the process exits. Shutdown does not
-	// wait for RegisterOnShutdown hooks (and does not run them on timeout), so
-	// Close must be called explicitly on every exit path.
-	if requestLogs != nil {
-		if err := requestLogs.Close(); err != nil {
-			logger.Error("close request log", "error", err)
-		}
+		logger.Info("server stopped")
 	}
 	return 0
 }

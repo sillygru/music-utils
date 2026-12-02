@@ -37,6 +37,8 @@ const (
 	// channelCapacity bounds buffered records so a slow disk can never make
 	// request handling wait; overflow is counted and dropped.
 	channelCapacity = 4096
+	// Most dictionary entries are reused. Bound memory for one-off values.
+	dictionaryCacheLimit = 1024
 	// batchSize and flushEvery coalesce queued records into one transaction
 	// each, trading a little latency for far fewer write round trips.
 	batchSize  = 256
@@ -114,6 +116,9 @@ type Writer struct {
 	uaSaveUnknown bool
 
 	stopOnce  sync.Once
+	queueMu   sync.RWMutex // serializes enqueue with closing ch
+	closed    bool
+	closeErr  error
 	stop      chan struct{}
 	done      chan struct{}
 	pruneDone chan struct{}
@@ -242,13 +247,20 @@ func dsn(path string) string {
 // record is dropped and counted, so request-handling latency never depends on
 // log persistence. The request also advances the requests-today tally.
 func (w *Writer) Log(rec Record) {
+	w.queueMu.RLock()
+	if w.closed {
+		w.queueMu.RUnlock()
+		return
+	}
+	var dropped int64
 	select {
 	case w.ch <- rec:
 	default:
-		dropped := w.dropped.Add(1)
-		if dropped == 1 || dropped%1024 == 0 {
-			w.logger.Warn("request log queue full, dropping records", "dropped", dropped)
-		}
+		dropped = w.dropped.Add(1)
+	}
+	w.queueMu.RUnlock()
+	if dropped == 1 || (dropped > 0 && dropped%1024 == 0) {
+		w.logger.Warn("request log queue full, dropping records", "dropped", dropped)
 	}
 	w.tally(rec)
 }
@@ -353,37 +365,20 @@ func (w *Writer) run() {
 		select {
 		case rec, ok := <-w.ch:
 			if !ok {
-				// Defensive: the channel is never closed by the writer, but if
-				// it ever were, flush what is queued rather than dropping it.
 				w.flush(batch)
 				return
 			}
 			batch = append(batch, rec)
 			if len(batch) >= batchSize {
 				w.flush(batch)
+				clear(batch)
 				batch = batch[:0]
 			}
 		case <-ticker.C:
 			if len(batch) > 0 {
 				w.flush(batch)
+				clear(batch)
 				batch = batch[:0]
-			}
-		case <-w.stop:
-			// Close (and hence shutdown) may race buffered records, so drain
-			// the channel before the final flush instead of letting the select
-			// pick stop over queued records and lose them.
-			for {
-				select {
-				case rec := <-w.ch:
-					batch = append(batch, rec)
-					if len(batch) >= batchSize {
-						w.flush(batch)
-						batch = batch[:0]
-					}
-				default:
-					w.flush(batch)
-					return
-				}
 			}
 		}
 	}
@@ -395,63 +390,53 @@ func (w *Writer) flush(batch []Record) {
 	if len(batch) == 0 {
 		return
 	}
+	if err := w.writeBatch(batch); err != nil {
+		// A rollback can invalidate IDs added to the caches by this batch.
+		clear(w.methods)
+		clear(w.endpoints)
+		clear(w.outcomes)
+		w.writeFailure(err)
+	}
+}
+
+func (w *Writer) writeBatch(batch []Record) error {
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
-		w.writeFailure(err)
-		return
+		return err
 	}
+	defer tx.Rollback()
 	statement, err := tx.PrepareContext(ctx, `
 		INSERT INTO request_log (ts, method_id, endpoint_id, status, outcome_id, cache_ms, upstream_ms, params, user_agent)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
-		_ = tx.Rollback()
-		w.writeFailure(err)
-		return
+		return err
 	}
+	defer statement.Close()
 	for i := range batch {
 		rec := &batch[i]
 		methodID, err := w.dictionaryID(ctx, tx, "methods", rec.Method, w.methods)
 		if err != nil {
-			_ = statement.Close()
-			_ = tx.Rollback()
-			w.writeFailure(err)
-			return
+			return err
 		}
 		endpointID, err := w.dictionaryID(ctx, tx, "endpoints", rec.Endpoint, w.endpoints)
 		if err != nil {
-			_ = statement.Close()
-			_ = tx.Rollback()
-			w.writeFailure(err)
-			return
+			return err
 		}
 		outcomeID, err := w.dictionaryID(ctx, tx, "outcomes", rec.Outcome, w.outcomes)
 		if err != nil {
-			_ = statement.Close()
-			_ = tx.Rollback()
-			w.writeFailure(err)
-			return
+			return err
 		}
 		if _, err := statement.ExecContext(ctx,
 			rec.TS.UnixMilli(), methodID, endpointID, rec.Status, outcomeID,
 			rec.CacheMs, rec.UpstreamMs, TruncateParams(rec.Params),
 			w.normalizeUserAgent(rec.UserAgent),
 		); err != nil {
-			_ = statement.Close()
-			_ = tx.Rollback()
-			w.writeFailure(err)
-			return
+			return err
 		}
 	}
-	if err := statement.Close(); err != nil {
-		_ = tx.Rollback()
-		w.writeFailure(err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		w.writeFailure(err)
-	}
+	return tx.Commit()
 }
 
 // canonicalUAs maps a short, case-insensitive substring to the compact token
@@ -519,7 +504,7 @@ func (w *Writer) normalizeUserAgent(ua string) string {
 }
 
 // dictionaryID returns the row id for value in table, inserting the row on
-// first sight and caching it for the process lifetime.
+// first sight and caching frequently reused IDs.
 func (w *Writer) dictionaryID(ctx context.Context, tx *sql.Tx, table, value string, cache map[string]int64) (int64, error) {
 	if id, ok := cache[value]; ok {
 		return id, nil
@@ -529,17 +514,17 @@ func (w *Writer) dictionaryID(ctx context.Context, tx *sql.Tx, table, value stri
 	if err != nil && err != sql.ErrNoRows {
 		return 0, err
 	}
-	if err == nil {
+	if err == sql.ErrNoRows {
+		if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO "+table+" (name) VALUES (?)", value); err != nil {
+			return 0, err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM "+table+" WHERE name = ?", value).Scan(&id); err != nil {
+			return 0, err
+		}
+	}
+	if len(cache) < dictionaryCacheLimit && len(value) <= 256 {
 		cache[value] = id
-		return id, nil
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO "+table+" (name) VALUES (?)", value); err != nil {
-		return 0, err
-	}
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM "+table+" WHERE name = ?", value).Scan(&id); err != nil {
-		return 0, err
-	}
-	cache[value] = id
 	return id, nil
 }
 
@@ -586,14 +571,17 @@ func (w *Writer) pruneLoop() {
 // Close flushes queued records, stops the maintenance loop, and closes the
 // database. It is safe to call multiple times.
 func (w *Writer) Close() error {
-	var err error
 	w.stopOnce.Do(func() {
+		w.queueMu.Lock()
+		w.closed = true
+		close(w.ch)
+		w.queueMu.Unlock()
 		close(w.stop)
 		<-w.done
 		<-w.pruneDone
-		err = w.db.Close()
+		w.closeErr = w.db.Close()
 	})
-	return err
+	return w.closeErr
 }
 
 func (w *Writer) writeFailure(err error) {

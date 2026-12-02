@@ -156,7 +156,7 @@ func runParallelLyricsSearch(
 			results = results[:limit]
 		}
 		if encoded, err := json.Marshal(results); err == nil {
-			_ = db.UpsertLyricsSearchCache(context.Background(), lyricsDB, cacheKey, encoded)
+			_ = db.UpsertLyricsSearchCache(ctx, lyricsDB, cacheKey, encoded)
 		}
 		publish(append([]lyricsResponse(nil), results...))
 	}
@@ -287,7 +287,7 @@ func runParallelLyricsSearch(
 				}
 				resp := searchPersistResponse(ctx, metadataDB, lyricsDB, lrclib.RemoteResult{
 					TrackName: firstNonEmpty(remote.TrackName, title), ArtistName: firstNonEmpty(remote.ArtistName, hintArtist),
-					AlbumName: firstNonEmpty(remote.AlbumName, hintAlbum),
+					AlbumName:   firstNonEmpty(remote.AlbumName, hintAlbum),
 					PlainLyrics: remote.PlainLyrics, SyncedLyrics: remote.SyncedLyrics,
 				}, "lyricsplus")
 				if remote.WordSynced && resp.ID > 0 {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/sillygru/music-utils/internal/db"
@@ -30,15 +29,10 @@ type jobWatcher struct {
 	resolver    *metadata.Resolver
 	logger      *slog.Logger
 	interval    time.Duration
-	stopCh      chan struct{}
-	stopOnce    sync.Once
+	cancel      context.CancelFunc
 	stoppedCh   chan struct{}
 	lastSeen    int64
 	initialised bool
-	// sawBump distinguishes "no bump yet" from "bumped at time zero", so a
-	// database whose stamp is still the zero value is not mistaken for one
-	// that has just been signalled.
-	sawBump bool
 }
 
 // newJobWatcher builds a watcher for one resolver. It returns nil when there is
@@ -52,7 +46,6 @@ func newJobWatcher(metadataDB *sql.DB, resolver *metadata.Resolver, logger *slog
 		resolver:   resolver,
 		logger:     logger,
 		interval:   jobWatchInterval,
-		stopCh:     make(chan struct{}),
 		stoppedCh:  make(chan struct{}),
 	}
 }
@@ -62,73 +55,65 @@ func (w *jobWatcher) Start() {
 	if w == nil {
 		return
 	}
-	go w.run()
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancel = cancel
+	go w.run(ctx)
 }
 
-func (w *jobWatcher) run() {
+func (w *jobWatcher) run(ctx context.Context) {
 	defer close(w.stoppedCh)
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
 
-	// Record the starting state without invalidating: everything memoized so
-	// far is consistent with what is already on disk.
-	if state, err := db.ReadCoordination(context.Background(), w.metadataDB); err == nil {
-		w.lastSeen = state.RevisionBumpedAt
-		w.sawBump = state.RevisionBumpedAt > 0
-		w.initialised = true
-	} else if w.logger != nil {
-		w.logger.Warn("job coordination unavailable; metadata cache will not follow background jobs", "error", err)
+	if err := w.check(ctx); err != nil && ctx.Err() == nil && w.logger != nil {
+		w.logger.Warn("could not read job coordination state", "error", err)
 	}
 
 	for {
 		select {
-		case <-w.stopCh:
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			w.check()
+			_ = w.check(ctx)
 		}
 	}
 }
 
 // check reads the current revision and invalidates when a job has advanced it.
-func (w *jobWatcher) check() {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (w *jobWatcher) check(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	state, err := db.ReadCoordination(ctx, w.metadataDB)
 	if err != nil {
-		return
+		return err
 	}
 	if !w.initialised {
 		w.lastSeen = state.RevisionBumpedAt
-		w.sawBump = state.RevisionBumpedAt > 0
 		w.initialised = true
-		return
+		return nil
 	}
 	// Watch the bump stamp rather than the counter itself. A job throttles its
 	// bumps, so the counter can climb many times between notifications while the
 	// stamp holds still; comparing the counter would invalidate the cache on
 	// every poll and keep it perpetually cold during a long backfill.
-	if state.RevisionBumpedAt == 0 {
-		return
-	}
-	if w.sawBump && state.RevisionBumpedAt == w.lastSeen {
-		return
+	if state.RevisionBumpedAt == 0 || state.RevisionBumpedAt == w.lastSeen {
+		return nil
 	}
 	w.lastSeen = state.RevisionBumpedAt
-	w.sawBump = true
 	w.resolver.Invalidate()
 	if w.logger != nil {
 		w.logger.Info("metadata cache invalidated after background job write",
 			"revision", state.MetadataRevision, "job", state.ActiveJob)
 	}
+	return nil
 }
 
 // Stop halts polling and waits for the goroutine to finish.
 func (w *jobWatcher) Stop() {
-	if w == nil {
+	if w == nil || w.cancel == nil {
 		return
 	}
-	w.stopOnce.Do(func() { close(w.stopCh) })
+	w.cancel()
 	<-w.stoppedCh
 }

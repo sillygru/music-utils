@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sillygru/music-utils/internal/applemusic"
@@ -143,29 +144,26 @@ func NewWithConfig(cfg config.Config, metadataDB, lyricsDB *sql.DB) *http.Server
 // callers that need the final records flushed (the application on graceful
 // shutdown, tests) must call Close themselves.
 func NewWithLogger(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger *slog.Logger) (*http.Server, *reqlog.Writer) {
+	server, requestLogs, cleanup := newServer(cfg, metadataDB, lyricsDB, coverDB, logger)
+	server.RegisterOnShutdown(cleanup)
+	return server, requestLogs
+}
+
+// NewManaged returns an HTTP server and a synchronous cleanup function.
+// Call cleanup after draining requests, or when the server fails to start.
+func NewManaged(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger *slog.Logger) (*http.Server, func()) {
+	server, _, cleanup := newServer(cfg, metadataDB, lyricsDB, coverDB, logger)
+	return server, cleanup
+}
+
+func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger *slog.Logger) (*http.Server, *reqlog.Writer, func()) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	setLyricsTimeUnitLogger(logger)
 
-	// The shared upstream pacers are built before the lyrics clients because those
-	// clients take theirs as a constructor argument, and a lyrics client that
-	// paces privately is exactly the bug the shared lease exists to prevent: the
-	// lyrics backfill claims these leases, and a server that never claimed one
-	// would leave the two processes each keeping to their own budget, so the real
-	// load on an upstream would be the sum of both rather than the ceiling of
-	// either.
-	//
-	// iTunes is consumed by both the metadata and cover resolvers; share one
-	// pacer so their combined traffic never exceeds iTunes' ~20 calls/min cap.
-	//
-	// Live requests are served as the user class at the rate the provider's own
-	// client uses. A job is served as the job class at the slower rate it works
-	// at, and only while this process is idle, which is what keeps users first.
-	// The metadata upstreams have no per-provider client interval of their own, so
-	// they state one rate for both classes: there is no second opinion on how fast
-	// a catalogue lookup may go, and inventing a faster job rate for them would
-	// only spend the same budget harder.
+	// The HTTP server and separate job processes share each provider's budget.
+	// iTunes also shares a pacer across the metadata and cover resolvers.
 	metadataUpstreamPace := cfg.UpstreamUserInterval(2 * time.Second)
 	jobUpstreamPace := cfg.UpstreamJobInterval()
 	var itunesPace pacer.Waiter = pacer.New(metadataUpstreamPace)
@@ -218,12 +216,15 @@ func NewWithLogger(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, log
 	// path, and stands aside for a minute whenever real traffic arrives.
 	autofill := newMetadataAutofill(cfg, metadataDB, metadataResolver, logger)
 	coverResolver := newCoverResolver(cfg, logger, itunesPace)
+	var ownedCoverDB *sql.DB
 	if coverDB == nil {
 		var err error
 		coverDB, err = coverDatabase()
 		if err != nil {
 			logger.Error("open in-memory cover database", "error", err)
 			coverDB = &sql.DB{}
+		} else {
+			ownedCoverDB = coverDB
 		}
 	}
 
@@ -264,21 +265,8 @@ func NewWithLogger(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, log
 	mux.HandleFunc("GET /api/cover/search", searchCoverHandler(metadataResolver, coverResolver, coverDB, fallbacks, cfg.CoverFallbackEnabled))
 
 	limiter := newRateLimiter(cfg)
-	// The response cache replays identical requests (by method, path, and query)
-	// without re-touching the database or upstream, so a burst of identical
-	// messages from one client cannot hammer the DB. It is registered for
-	// shutdown below so its sweeper goroutine cannot leak.
 	replayCache := newResponseCache(responseReplayTTL)
-	// The replay cache sits OUTSIDE the limiter, and that ordering is the point:
-	// a request answered from cache costs no provider budget and no rate-limit
-	// token, so a burst of repeated queries is bounded by what the client can
-	// send rather than by the limiter rejecting requests the server already had
-	// the answers to. The limiter still guards every request that actually
-	// reaches a handler. CORS wraps both so preflights are answered before
-	// either can consume anything.
-	// Activity tracking sits outside the replay cache so a replayed answer still
-	// counts as a client asking, and outside the limiter so a rejected request
-	// still pauses the sweep.
+	// Preflights bypass the stack. Replays count as activity but use no rate-limit tokens.
 	application := recoverMiddleware(corsMiddleware(autofill.trackActivity(replayCache.middleware(limiter.Handler(mux)))), logger)
 	server := &http.Server{
 		Addr:              ":" + normalizedPort(cfg.Port),
@@ -293,28 +281,34 @@ func NewWithLogger(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, log
 		IdleTimeout:    120 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}
-	server.RegisterOnShutdown(limiter.Stop)
-	server.RegisterOnShutdown(replayCache.Stop)
-	server.RegisterOnShutdown(richLyricsMigrationStop)
-	server.RegisterOnShutdown(fallbacks.Stop)
-	server.RegisterOnShutdown(coverRefresher.Stop)
-	server.RegisterOnShutdown(autofill.Stop)
-	// A shared pacer that has given up on its lease is pacing privately, which
-	// quietly doubles the real request rate to the upstream. Nothing else
-	// surfaces that, so it is logged on a slow cadence rather than per request.
-	if sharedItunes != nil || sharedDeezer != nil || lyricsPace != nil {
+	stopPacer := func() {}
+	if sharedItunes != nil {
 		pacerCtx, cancelPacer := context.WithCancel(context.Background())
-		server.RegisterOnShutdown(cancelPacer)
+		stopPacer = cancelPacer
 		watched := append([]*pacer.Shared{sharedItunes, sharedDeezer}, lyricsPace.leases()...)
 		go watchPacerDegradation(pacerCtx, logger, watched...)
 	}
 	jobWatch := newJobWatcher(metadataDB, metadataResolver, logger)
 	jobWatch.Start()
-	server.RegisterOnShutdown(jobWatch.Stop)
-	if requestLogs != nil {
-		server.RegisterOnShutdown(func() { _ = requestLogs.Close() })
-	}
-	return server, requestLogs
+	cleanup := sync.OnceFunc(func() {
+		stopPacer()
+		richLyricsMigrationStop()
+		jobWatch.Stop()
+		autofill.Stop()
+		coverRefresher.Stop()
+		fallbacks.Stop()
+		replayCache.Stop()
+		limiter.Stop()
+		if requestLogs != nil {
+			if err := requestLogs.Close(); err != nil {
+				logger.Error("close request log", "error", err)
+			}
+		}
+		if ownedCoverDB != nil {
+			_ = ownedCoverDB.Close()
+		}
+	})
+	return server, requestLogs, cleanup
 }
 
 func newCoverResolver(cfg config.Config, logger *slog.Logger, itunesPace pacer.Waiter) *cover.Resolver {
@@ -383,18 +377,25 @@ func startRichLyricsMigration(lyricsDB *sql.DB, logger *slog.Logger) func() {
 		return func() {}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer cancel()
 		migrated, err := db.MigrateRichLyrics(ctx, lyricsDB, compactRichSyncForStorage)
 		if err != nil {
-			logger.Warn("rich lyrics storage migration failed", "error", err)
+			if ctx.Err() != context.Canceled {
+				logger.Warn("rich lyrics storage migration failed", "error", err)
+			}
 			return
 		}
 		if migrated > 0 {
 			logger.Info("migrated rich lyrics to compact JSON", "rows", migrated)
 		}
 	}()
-	return cancel
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 func newAppleMusicClient(cfg config.Config, logger *slog.Logger, pace pacer.Waiter) *applemusic.Client {
