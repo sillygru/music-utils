@@ -217,12 +217,13 @@ func (j *metadataSearchJob) await(ctx context.Context, wait time.Duration) []*db
 // it triggers has to outlive that response to reach the database and profit the
 // next request.
 type metadataSearchGroup struct {
+	bg   *background
 	mu   sync.Mutex
 	jobs map[string]*metadataSearchJob
 }
 
-func newMetadataSearchGroup() *metadataSearchGroup {
-	return &metadataSearchGroup{jobs: make(map[string]*metadataSearchJob)}
+func newMetadataSearchGroup(bg *background) *metadataSearchGroup {
+	return &metadataSearchGroup{bg: bg, jobs: make(map[string]*metadataSearchJob)}
 }
 
 // join returns the shared job for key, starting the fan-out if this caller is
@@ -235,25 +236,17 @@ func (g *metadataSearchGroup) join(key string, start func(context.Context, func(
 	}
 	job := &metadataSearchJob{done: make(chan struct{})}
 	g.jobs[key] = job
-	// The context is bounded so a fan-out that no provider ever answers cannot
-	// outlive the process's patience for one query.
-	jobCtx, cancel := context.WithTimeout(context.Background(), metadataSearchFanOutTimeout)
-	go func() {
+	g.bg.Go("metadata search", backgroundJobTimeout, func(ctx context.Context) {
 		defer close(job.done)
-		defer cancel()
 		defer func() {
 			g.mu.Lock()
 			delete(g.jobs, key)
 			g.mu.Unlock()
 		}()
-		start(jobCtx, job.publish)
-	}()
+		start(ctx, job.publish)
+	})
 	return job
 }
-
-// metadataSearchFanOutTimeout bounds a single background search fan-out,
-// independently of whichever request is waiting on it.
-const metadataSearchFanOutTimeout = 30 * time.Second
 
 // fillMetadataSearch runs the upstream half of a metadata search and persists
 // every track it resolves.
@@ -286,8 +279,8 @@ func fillMetadataSearch(ctx context.Context, publish func([]*db.Track), database
 	publish(remote)
 }
 
-func searchMetadataHandlerWithUpstream(database *sql.DB, resolver *metadata.Resolver, fallbacks *fallbackGuard, fallbackEnabled bool) http.HandlerFunc {
-	group := newMetadataSearchGroup()
+func searchMetadataHandler(bg *background, database *sql.DB, resolver *metadata.Resolver, fallbacks *fallbackGuard, fallbackEnabled bool) http.HandlerFunc {
+	group := newMetadataSearchGroup(bg)
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		searchQuery := names.CleanSearch(query.Get("q"))
@@ -367,7 +360,7 @@ func searchMetadataHandlerWithUpstream(database *sql.DB, resolver *metadata.Reso
 		// provider anyway is how a search for a well-known track ends up waiting
 		// on the upstream pacer queue to be told nothing it did not already have.
 		if strictCount < limit && fallbackEnabled && resolver != nil && fallbacks != nil {
-			clientKey := clientIP(r, false)
+			clientKey := fallbacks.clientKey(r)
 			job := group.join(searchQuery+"\x00"+strconv.Itoa(limit), func(ctx context.Context, publish func([]*db.Track)) {
 				fillMetadataSearch(ctx, publish, database, resolver, fallbacks, clientKey, searchQuery, limit)
 			})
@@ -390,46 +383,6 @@ func searchMetadataHandlerWithUpstream(database *sql.DB, resolver *metadata.Reso
 			setOutcome(r, "provider_fallback_hit")
 		}
 		writeJSON(w, http.StatusOK, results)
-	}
-}
-
-func searchMetadataHandler(database *sql.DB) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		searchQuery := names.CleanSearch(query.Get("q"))
-		if searchQuery == "" {
-			searchQuery = names.CleanSearch(strings.Join(nonEmpty(query.Get("track_name"), query.Get("artist_name"), query.Get("album_name"), query.Get("genre")), " "))
-		}
-		if searchQuery == "" {
-			setOutcome(r, "bad_request")
-			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "q or track_name, artist_name, album_name, or genre is required"})
-			return
-		}
-		limit, err := searchLimit(query.Get("limit"))
-		if err != nil {
-			setOutcome(r, "bad_request")
-			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "limit must be an integer between 1 and 50"})
-			return
-		}
-		cacheStart := time.Now()
-		tracks, err := db.SearchTracks(r.Context(), database, nil, searchQuery, limit)
-		setCacheDuration(r, time.Since(cacheStart))
-		if err != nil {
-			setRequestIssue(r, slog.LevelError, err.Error())
-			setOutcome(r, "error")
-			writeJSON(w, http.StatusInternalServerError, apiError{Code: http.StatusInternalServerError, Message: "Internal server error"})
-			return
-		}
-		result := make([]metadataResponse, 0, len(tracks))
-		for i := range tracks {
-			result = append(result, toMetadataResponse(&tracks[i].Track))
-		}
-		if len(result) == 0 {
-			setOutcome(r, "miss")
-		} else {
-			setOutcome(r, "local_hit")
-		}
-		writeJSON(w, http.StatusOK, result)
 	}
 }
 

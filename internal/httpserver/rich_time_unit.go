@@ -2,28 +2,12 @@ package httpserver
 
 import (
 	"log/slog"
-	"sync/atomic"
 
 	"github.com/sillygru/music-utils/internal/ttml"
 )
 
 // maxPlausibleLyricsSeconds bounds the runtime of an ordinary recording.
 const maxPlausibleLyricsSeconds = 3600
-
-var lyricsTimeUnitLogger atomic.Pointer[slog.Logger]
-
-func setLyricsTimeUnitLogger(logger *slog.Logger) {
-	if logger != nil {
-		lyricsTimeUnitLogger.Store(logger)
-	}
-}
-
-func getLyricsTimeUnitLogger() *slog.Logger {
-	if l := lyricsTimeUnitLogger.Load(); l != nil {
-		return l
-	}
-	return slog.Default()
-}
 
 // normalizeRichSyncTimeUnit rescales a parsed rich payload whose timings cannot
 // plausibly be seconds. Providers declare their upstream unit at the boundary
@@ -66,7 +50,7 @@ func normalizeRichSyncTimeUnit(parsed compactRichSync, source string) compactRic
 	} else {
 		parsed.Duration = ttml.MillisToSeconds(maxEnd)
 	}
-	getLyricsTimeUnitLogger().Warn("rich lyrics timings were not in seconds, rescaled from milliseconds",
+	slog.Default().Warn("rich lyrics timings were not in seconds, rescaled from milliseconds",
 		"source", source, "rescaled_end", parsed.Duration)
 	return parsed
 }

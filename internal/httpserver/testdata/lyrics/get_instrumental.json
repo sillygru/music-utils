@@ -1,0 +1,15 @@
+[
+  {
+    "request": "/api/lyrics/get?artist_name=Test+Artist\u0026track_name=Quiet+Piece",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Quiet Piece",
+      "trackName": "Quiet Piece",
+      "artistName": "Test Artist",
+      "albumName": "",
+      "duration": 0,
+      "instrumental": true
+    }
+  }
+]

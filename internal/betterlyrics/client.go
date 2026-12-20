@@ -39,11 +39,6 @@ type Client struct {
 	pace      pacer.Waiter
 }
 
-// New creates a client for baseURL (e.g. https://lyrics-api.boidu.dev).
-func New(baseURL, userAgent string, timeout time.Duration) (*Client, error) {
-	return NewWithPacer(baseURL, userAgent, timeout, nil)
-}
-
 // NewWithPacer creates a client that spaces its requests using pace, falling
 // back to the provider's own interval when pace is nil. A batch job passes a
 // pacer shared with the live server so a backfill yields to real traffic

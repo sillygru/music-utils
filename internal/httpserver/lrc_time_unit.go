@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"log/slog"
+
 	"github.com/sillygru/music-utils/internal/ttml"
 )
 
@@ -17,7 +19,7 @@ func normalizeStoredSyncedLyrics(synced string, source string) string {
 	cleaned := ttml.CleanSyncedLyrics(synced)
 	repaired, changed := ttml.NormalizeSyncedTimeUnit(cleaned, maxPlausibleLyricsSeconds)
 	if changed {
-		getLyricsTimeUnitLogger().Warn("synced lyrics timings were not in seconds, rescaled from milliseconds",
+		slog.Default().Warn("synced lyrics timings were not in seconds, rescaled from milliseconds",
 			"source", source, "last_tag_seconds", ttml.LastLRCTagSeconds(repaired))
 	}
 	return repaired

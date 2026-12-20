@@ -285,7 +285,6 @@ type backfillRun struct {
 	selection refreshSelection
 
 	writes chan writeOp
-	wg     sync.WaitGroup
 
 	inFlight atomic.Int64
 

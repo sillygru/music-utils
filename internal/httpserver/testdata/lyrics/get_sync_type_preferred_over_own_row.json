@@ -1,0 +1,143 @@
+[
+  {
+    "request": "/api/lyrics/get?album_name=First+Album\u0026artist_name=Test+Artist\u0026include_rich_sync=true\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]own richsync line\n",
+      "richSync": {
+        "content": {
+          "duration": 0,
+          "lines": [
+            [
+              1,
+              4,
+              "own richsync line",
+              [
+                [
+                  1,
+                  2,
+                  "own"
+                ],
+                [
+                  2,
+                  3,
+                  "richsync"
+                ],
+                [
+                  3,
+                  4,
+                  "line"
+                ]
+              ]
+            ]
+          ]
+        },
+        "format": "json",
+        "syncType": "richsync",
+        "source": "unison"
+      }
+    }
+  },
+  {
+    "request": "/api/lyrics/get?album_name=First+Album\u0026artist_name=Test+Artist\u0026include_rich_sync=true\u0026sync_type=word\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]own richsync line\n",
+      "richSync": {
+        "content": {
+          "duration": 0,
+          "lines": [
+            [
+              1,
+              4,
+              "sibling word line",
+              [
+                [
+                  1,
+                  2,
+                  "sibling"
+                ],
+                [
+                  2,
+                  3,
+                  "word"
+                ],
+                [
+                  3,
+                  4,
+                  "line"
+                ]
+              ]
+            ]
+          ]
+        },
+        "format": "json",
+        "syncType": "word",
+        "source": "lyricsplus"
+      }
+    }
+  },
+  {
+    "request": "/api/lyrics/get?album_name=First+Album\u0026artist_name=Test+Artist\u0026include_rich_sync=true\u0026sync_type=richsync\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]own richsync line\n",
+      "richSync": {
+        "content": {
+          "duration": 0,
+          "lines": [
+            [
+              1,
+              4,
+              "own richsync line",
+              [
+                [
+                  1,
+                  2,
+                  "own"
+                ],
+                [
+                  2,
+                  3,
+                  "richsync"
+                ],
+                [
+                  3,
+                  4,
+                  "line"
+                ]
+              ]
+            ]
+          ]
+        },
+        "format": "json",
+        "syncType": "richsync",
+        "source": "unison"
+      }
+    }
+  }
+]

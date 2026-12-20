@@ -46,10 +46,6 @@ type Client struct {
 	pace           pacer.Waiter
 }
 
-func New(catalogBaseURL, lyricsBaseURL, storefront, userAgent string, mediaTokens []string, timeout time.Duration) (*Client, error) {
-	return NewWithPacer(catalogBaseURL, lyricsBaseURL, storefront, userAgent, mediaTokens, timeout, nil)
-}
-
 // NewWithPacer creates a client that spaces its requests using pace, falling
 // back to the provider's own interval when pace is nil. A batch job passes a
 // pacer shared with the live server so a backfill yields to real traffic

@@ -1,0 +1,36 @@
+[
+  {
+    "request": "/api/lyrics/get?album_name=First+Album\u0026artist_name=Test+Artist\u0026include_rich_sync=true\u0026track_name=Plain+Song",
+    "status": 200,
+    "upstream": {
+      "/lyrics": 1
+    },
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?album_name=First+Album\u0026artist_name=Test+Artist\u0026include_rich_sync=true\u0026sync_type=word\u0026track_name=Plain+Song",
+    "status": 200,
+    "upstream": {
+      "/lyrics": 1
+    },
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line"
+    }
+  }
+]

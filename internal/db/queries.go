@@ -232,64 +232,6 @@ func InsertTrackWithLyrics(ctx context.Context, metadataDB, lyricsDB *sql.DB, tr
 	return trackID, lyricsID, nil
 }
 
-// StoreLyricsVariants stores every provider's answer for one track in a single
-// lyrics transaction, and points the track at exactly one of them.
-//
-// It exists because the batch job asks all providers at once: the schema already
-// allows a track many lyrics rows, but only one of them is served, and
-// InsertTrackWithLyrics moved that pointer on every call. Writing the variants
-// through it in a loop would leave the pointer on whichever provider was written
-// last, which under a concurrent fan-out is not even stable between runs. So the
-// winner is written first, the alternatives in the same transaction, and the
-// pointer is set once at the end.
-//
-// The transaction spans all the rows, so a track is never left with some of its
-// provider answers and not others. It cannot span both databases, because SQLite
-// has no two-database transaction, so the order is still metadata-then-pointer
-// and a crash in between leaves a track with lyrics and no flag, which the next
-// run re-settles.
-func StoreLyricsVariants(ctx context.Context, metadataDB, lyricsDB *sql.DB, track Track, winner Lyrics, variants []Lyrics) (trackID, lyricsID int64, err error) {
-	if metadataDB == nil || lyricsDB == nil {
-		return 0, 0, errors.New("metadata and lyrics databases are required")
-	}
-	if track.Source == "" {
-		track.Source = "local"
-	}
-	track.LyricsChecked = true
-	normalizeTrack(&track)
-	if winner.Source == "" {
-		winner.Source = track.Source
-	}
-	trackID, err = UpsertTrackMetadata(ctx, metadataDB, track)
-	if err != nil {
-		return 0, 0, err
-	}
-	lyricsTx, err := lyricsDB.BeginTx(ctx, nil)
-	if err != nil {
-		return trackID, 0, fmt.Errorf("begin lyrics insert: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			_ = lyricsTx.Rollback()
-		}
-	}()
-	if lyricsID, err = insertLyricsRow(ctx, lyricsTx, trackID, winner); err != nil {
-		return trackID, 0, err
-	}
-	for _, variant := range variants {
-		if _, err = insertLyricsRow(ctx, lyricsTx, trackID, variant); err != nil {
-			return trackID, 0, err
-		}
-	}
-	if err = lyricsTx.Commit(); err != nil {
-		return trackID, 0, fmt.Errorf("commit lyrics: %w", err)
-	}
-	if _, err = metadataDB.ExecContext(ctx, `UPDATE tracks SET last_lyrics_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`, lyricsID, trackID); err != nil {
-		return trackID, lyricsID, fmt.Errorf("link lyrics reference: %w", err)
-	}
-	return trackID, lyricsID, nil
-}
-
 // StoreLyricsAnswer stores one provider's answer for a track and links the row to
 // it, returning the row's id.
 //
@@ -564,32 +506,6 @@ ON CONFLICT(track_id, provider) DO UPDATE SET last_fetched_at=CURRENT_TIMESTAMP,
 	return nil
 }
 
-// HasRecentProviderFetch reports whether provider was tried for trackID within ttl.
-func HasRecentProviderFetch(ctx context.Context, database *sql.DB, trackID int64, provider string, ttl time.Duration) (bool, error) {
-	if database == nil {
-		return false, errors.New("lyrics database is nil")
-	}
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	if trackID <= 0 || provider == "" {
-		return false, nil
-	}
-	var last string
-	err := database.QueryRowContext(ctx, `SELECT last_fetched_at FROM lyrics_provider_fetches WHERE track_id=? AND provider=?`, trackID, provider).Scan(&last)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("check provider fetch: %w", err)
-	}
-	// Parse as stored CURRENT_TIMESTAMP (UTC, "2006-01-02 15:04:05").
-	t, err := time.Parse("2006-01-02 15:04:05", last)
-	if err != nil {
-		// Fallback: try RFC3339.
-		t, _ = time.Parse(time.RFC3339, last)
-	}
-	return time.Since(t) < ttl, nil
-}
-
 // ListRichLyricsSources returns every (source,sync_type) pair cached for a track.
 // ListRecentProviderFetches returns every provider tried for trackID within
 // ttl, mapped to whether the last attempt succeeded. The request-path fan-out
@@ -834,32 +750,6 @@ func ListProviderFetchesForTracks(ctx context.Context, database *sql.DB, trackID
 		return nil, fmt.Errorf("iterate provider fetches for tracks: %w", err)
 	}
 	return fetches, nil
-}
-
-func ListRichLyricsSources(ctx context.Context, database *sql.DB, trackID int64) (map[string]struct{}, error) {
-	if database == nil {
-		return nil, errors.New("lyrics database is nil")
-	}
-	rows, err := database.QueryContext(ctx, `SELECT source, sync_type FROM lyrics_sync_variants WHERE track_id=?`, trackID)
-	if err != nil {
-		return nil, fmt.Errorf("list rich lyrics sources: %w", err)
-	}
-	defer rows.Close()
-	sources := make(map[string]struct{})
-	for rows.Next() {
-		var source, syncType string
-		if err := rows.Scan(&source, &syncType); err != nil {
-			return nil, fmt.Errorf("scan rich lyrics source: %w", err)
-		}
-		key := strings.ToLower(strings.TrimSpace(source)) + "\x00" + strings.ToLower(strings.TrimSpace(syncType))
-		sources[key] = struct{}{}
-		// Also index by source alone for quick existence check.
-		sources[strings.ToLower(strings.TrimSpace(source))] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate rich lyrics sources: %w", err)
-	}
-	return sources, nil
 }
 
 // FindRichLyrics returns the best cached rich payload for a track. A requested
@@ -1115,9 +1005,6 @@ func PromoteCoverVariant(ctx context.Context, database *sql.DB, coverURLID int64
 	}
 	return nil
 }
-
-// ExpireCoverArt step is intentionally omitted: negative-cache expiry is handled
-// by callers comparing CheckedAt against a TTL, not by row deletion.
 
 type TrackSearchResult struct {
 	Track

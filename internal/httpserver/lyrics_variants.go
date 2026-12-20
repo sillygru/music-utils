@@ -18,6 +18,13 @@ func appendLyricsVariant(response *lyricsResponse, incoming *lyricsResponse) {
 	if response == nil || incoming == nil {
 		return
 	}
+	// A variant with no text and no rich payload tells a client nothing (an
+	// instrumental is already flagged on the response). Search also reads
+	// rows concurrently with providers persisting them, so skipping empty
+	// variants keeps a half-written row from leaking one into the result.
+	if incoming.PlainLyrics == "" && incoming.SyncedLyrics == "" && incoming.RichSync == nil {
+		return
+	}
 	variant := lyricsVariant{Provider: "lrclib", Format: "lrc", PlainLyrics: incoming.PlainLyrics, SyncedLyrics: incoming.SyncedLyrics}
 	if incoming.RichSync != nil {
 		variant.Provider = incoming.RichSync.Source

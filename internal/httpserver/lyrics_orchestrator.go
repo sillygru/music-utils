@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -69,10 +68,8 @@ type lyricsLookupJob struct {
 	done chan struct{}
 	wake chan struct{}
 
-	mu     sync.Mutex
-	best   lyricsLookupResult
-	closed bool
-	cancel context.CancelFunc
+	mu   sync.Mutex
+	best lyricsLookupResult
 }
 
 func (j *lyricsLookupJob) publish(result lyricsLookupResult) {
@@ -116,34 +113,37 @@ func (j *lyricsLookupJob) snapshot() lyricsLookupResult {
 }
 
 // lyricsLookupGroup guarantees one provider fan-out per canonical key. The
-// background context is independent from the request context, so provider
-// calls can finish and persist after the three-second response window.
+// fan-out runs detached from the request, so provider calls can finish and
+// persist after the three-second response window.
 type lyricsLookupGroup struct {
+	bg   *background
 	mu   sync.Mutex
 	jobs map[string]*lyricsLookupJob
 }
 
-func newLyricsLookupGroup() *lyricsLookupGroup {
-	return &lyricsLookupGroup{jobs: make(map[string]*lyricsLookupJob)}
+// backgroundJobTimeout bounds one detached upstream fan-out, independently of
+// whichever request is waiting on it.
+const backgroundJobTimeout = 30 * time.Second
+
+func newLyricsLookupGroup(bg *background) *lyricsLookupGroup {
+	return &lyricsLookupGroup{bg: bg, jobs: make(map[string]*lyricsLookupJob)}
 }
 
 func (g *lyricsLookupGroup) lookup(ctx context.Context, key string, start func(context.Context, func(lyricsLookupResult))) lyricsLookupResult {
 	g.mu.Lock()
 	job, exists := g.jobs[key]
 	if !exists {
-		jobCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		job = &lyricsLookupJob{done: make(chan struct{}), wake: make(chan struct{}, 1), cancel: cancel}
+		job = &lyricsLookupJob{done: make(chan struct{}), wake: make(chan struct{}, 1)}
 		g.jobs[key] = job
-		go func() {
+		g.bg.Go("lyrics lookup", backgroundJobTimeout, func(ctx context.Context) {
 			defer close(job.done)
-			defer cancel()
 			defer func() {
 				g.mu.Lock()
 				delete(g.jobs, key)
 				g.mu.Unlock()
 			}()
-			start(jobCtx, job.publish)
-		}()
+			start(ctx, job.publish)
+		})
 	}
 	g.mu.Unlock()
 
@@ -163,25 +163,4 @@ func (g *lyricsLookupGroup) lookup(ctx context.Context, key string, start func(c
 			return job.snapshot()
 		}
 	}
-}
-
-func (g *lyricsLookupGroup) stop() {
-	g.mu.Lock()
-	jobs := make([]*lyricsLookupJob, 0, len(g.jobs))
-	for _, job := range g.jobs {
-		jobs = append(jobs, job)
-	}
-	g.mu.Unlock()
-	for _, job := range jobs {
-		job.cancel()
-	}
-}
-
-func firstJobError(errs []error) error {
-	for _, err := range errs {
-		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			return err
-		}
-	}
-	return nil
 }

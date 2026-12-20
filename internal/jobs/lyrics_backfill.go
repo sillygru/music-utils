@@ -976,28 +976,6 @@ func (r *lyricsBackfillRun) recordProviderFetch(ctx context.Context, trackID int
 	_ = db.UpsertProviderFetch(ctx, r.opts.LyricsDB, trackID, provider, success)
 }
 
-// trackForLyricsWork rebuilds the metadata row for a fetched result.
-//
-// The row is addressed by its existing id, and the lowercased identity is carried
-// across verbatim so the upsert's conflict target matches the row already in
-// place. Sending blank lowercased values would let it try to fill them in, which
-// on a row that already has them is a no-op but on a partial one would re-key the
-// track.
-func trackForLyricsWork(work db.LyricsWork) db.Track {
-	return db.Track{
-		ID:              work.ID,
-		Name:            work.Name,
-		NameLower:       work.Name,
-		ArtistName:      work.Artist,
-		ArtistNameLower: work.Artist,
-		AlbumName:       work.Album,
-		AlbumNameLower:  work.Album,
-		Duration:        work.Duration,
-		ISRC:            work.ISRC,
-		Source:          "lyrics_backfill",
-	}
-}
-
 // completeIdentity reports whether a track has both an artist and an album, which
 // is what a lyrics miss may safely be recorded under.
 func completeIdentity(work db.LyricsWork) bool {

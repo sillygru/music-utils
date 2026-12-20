@@ -1,0 +1,194 @@
+[
+  {
+    "request": "/api/lyrics/get?artist_name=Test+Artist\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Test+Artist\u0026include_rich_sync=true\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
+      "richSync": {
+        "content": {
+          "duration": 0,
+          "lines": [
+            [
+              1,
+              3,
+              "first line",
+              [
+                [
+                  1,
+                  2,
+                  "first"
+                ],
+                [
+                  2,
+                  3,
+                  "line"
+                ]
+              ]
+            ],
+            [
+              3,
+              5,
+              "second line",
+              [
+                [
+                  3,
+                  4,
+                  "second"
+                ],
+                [
+                  4,
+                  5,
+                  "line"
+                ]
+              ]
+            ]
+          ]
+        },
+        "format": "json",
+        "syncType": "word",
+        "source": "unison"
+      }
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Test+Artist\u0026include_rich_sync=true\u0026sync_type=word\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
+      "richSync": {
+        "content": {
+          "duration": 0,
+          "lines": [
+            [
+              1,
+              3,
+              "first line",
+              [
+                [
+                  1,
+                  2,
+                  "first"
+                ],
+                [
+                  2,
+                  3,
+                  "line"
+                ]
+              ]
+            ],
+            [
+              3,
+              5,
+              "second line",
+              [
+                [
+                  3,
+                  4,
+                  "second"
+                ],
+                [
+                  4,
+                  5,
+                  "line"
+                ]
+              ]
+            ]
+          ]
+        },
+        "format": "json",
+        "syncType": "word",
+        "source": "unison"
+      }
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Test+Artist\u0026include_rich_sync=true\u0026sync_type=syllable\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
+      "richSync": {
+        "content": {
+          "duration": 0,
+          "lines": [
+            [
+              1,
+              3,
+              "first line",
+              [
+                [
+                  1,
+                  2,
+                  "first"
+                ],
+                [
+                  2,
+                  3,
+                  "line"
+                ]
+              ]
+            ],
+            [
+              3,
+              5,
+              "second line",
+              [
+                [
+                  3,
+                  4,
+                  "second"
+                ],
+                [
+                  4,
+                  5,
+                  "line"
+                ]
+              ]
+            ]
+          ]
+        },
+        "format": "json",
+        "syncType": "word",
+        "source": "unison"
+      }
+    }
+  }
+]

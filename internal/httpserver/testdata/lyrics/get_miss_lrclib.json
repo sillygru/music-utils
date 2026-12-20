@@ -1,0 +1,55 @@
+[
+  {
+    "request": "/api/lyrics/get?artist_name=Remote+Artist\u0026track_name=Remote+Song",
+    "status": 200,
+    "upstream": {
+      "/get": 1
+    },
+    "body": {
+      "id": 1,
+      "name": "Remote Song",
+      "trackName": "Remote Song",
+      "artistName": "Remote Artist",
+      "albumName": "Remote Album",
+      "duration": 180,
+      "instrumental": false,
+      "plainLyrics": "remote plain",
+      "syncedLyrics": "[00:02.00]remote plain"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Remote+Artist\u0026track_name=Remote+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Remote Song",
+      "trackName": "Remote Song",
+      "artistName": "Remote Artist",
+      "albumName": "Remote Album",
+      "duration": 180,
+      "instrumental": false,
+      "plainLyrics": "remote plain",
+      "syncedLyrics": "[00:02.00]remote plain"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Remote+Artist\u0026track_name=Not+There",
+    "status": 404,
+    "upstream": {
+      "/get": 1,
+      "/search": 5
+    },
+    "body": {
+      "code": 404,
+      "message": "Track not found"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Remote+Artist\u0026track_name=Not+There",
+    "status": 404,
+    "body": {
+      "code": 404,
+      "message": "Track not found"
+    }
+  }
+]

@@ -35,7 +35,7 @@ func RunExportTo(out, errOut io.Writer, args []string) int {
 		return 1
 	}
 
-	cfg := config.Load()
+	cfg, _ := config.Load() // only database paths are read; a malformed unrelated setting must not block a read-only tool
 	if strings.TrimSpace(*metadataPath) == "" {
 		*metadataPath = cfg.MetadataDBPath
 	}

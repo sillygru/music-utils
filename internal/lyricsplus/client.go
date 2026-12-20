@@ -56,12 +56,6 @@ type hint struct {
 	url string
 }
 
-// New creates a client. apiBaseURL is the Binimum index
-// (https://lyrics-api.binimum.org); mirrors are LyricsPlus /v2/lyrics/get hosts.
-func New(apiBaseURL string, mirrors []string, userAgent string, timeout time.Duration) (*Client, error) {
-	return NewWithPacer(apiBaseURL, mirrors, userAgent, timeout, nil)
-}
-
 // NewWithPacer creates a client that spaces its requests using pace, falling
 // back to the provider's own interval when pace is nil. A batch job passes a
 // pacer shared with the live server so a backfill yields to real traffic

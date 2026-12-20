@@ -184,11 +184,18 @@ func writeRateLimitResponse(w http.ResponseWriter, retryAfter int) {
 	})
 }
 
+// clientIP identifies the client a request is charged to.
+//
+// With trustProxy set, the address comes from X-Forwarded-For, taking the
+// rightmost entry: that is the one the trusted reverse proxy appended itself.
+// Everything to its left was supplied by the client and can be forged, so
+// reading the leftmost entry would let any client pick its own rate-limit
+// bucket just by sending the header.
 func clientIP(r *http.Request, trustProxy bool) string {
 	address := r.RemoteAddr
 	if trustProxy {
-		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
-			address = strings.TrimSpace(strings.Split(forwarded, ",")[0])
+		if forwarded := lastForwardedFor(r.Header.Values("X-Forwarded-For")); forwarded != "" {
+			address = forwarded
 		}
 	}
 
@@ -196,4 +203,19 @@ func clientIP(r *http.Request, trustProxy bool) string {
 		return host
 	}
 	return strings.Trim(strings.TrimSpace(address), "[]")
+}
+
+// lastForwardedFor returns the last non-empty address across every
+// X-Forwarded-For header line (a proxy may append a new line rather than
+// extend the existing one).
+func lastForwardedFor(values []string) string {
+	for i := len(values) - 1; i >= 0; i-- {
+		parts := strings.Split(values[i], ",")
+		for j := len(parts) - 1; j >= 0; j-- {
+			if part := strings.TrimSpace(parts[j]); part != "" {
+				return part
+			}
+		}
+	}
+	return ""
 }

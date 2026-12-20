@@ -86,9 +86,6 @@ func CleanSearch(value string) string {
 	return cleanTrack(cleanFilename(value))
 }
 
-// CleanTrack cleans a title without attempting to infer an artist.
-func CleanTrack(value string) string { return cleanTrack(cleanFilename(value)) }
-
 // CleanArtist cleans an explicitly supplied artist name. Artist separators are
 // not parsed here because commas, ampersands, and similar punctuation can be
 // legitimate multi-artist credits.

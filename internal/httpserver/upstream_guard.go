@@ -84,11 +84,21 @@ func newFallbackGuard(cfg config.Config) *fallbackGuard {
 	}
 }
 
+// clientKey is the per-client budget key for r, honoring TRUST_PROXY the same
+// way the request rate limiter does. Work detached from the request (a shared
+// upstream fan-out) captures it up front and charges it via acquireFor.
+func (g *fallbackGuard) clientKey(r *http.Request) string {
+	if g == nil {
+		return clientIP(r, false)
+	}
+	return clientIP(r, g.trustProxy)
+}
+
 // acquire reserves one upstream fallback attempt without writing an HTTP
 // response. It lets request coalescers reserve budget only for the leader of
 // an identical lookup; waiters share that leader's result and consume nothing.
 func (g *fallbackGuard) acquire(r *http.Request) (release func(), status, retryAfter int, proceed bool) {
-	return g.acquireFor(r.Context(), clientIP(r, g.trustProxy))
+	return g.acquireFor(r.Context(), g.clientKey(r))
 }
 
 func (g *fallbackGuard) acquireFor(ctx context.Context, key string) (release func(), status, retryAfter int, proceed bool) {
@@ -110,18 +120,24 @@ func (g *fallbackGuard) enter(r *http.Request, w http.ResponseWriter) (release f
 	if ok {
 		return release, true
 	}
+	writeUpstreamBlocked(w, r, status, retryAfter)
+	return nil, false
+}
+
+// writeUpstreamBlocked answers a request whose upstream fallback was refused:
+// 429 when the client spent its own budget, 503 when the shared queue is full.
+func writeUpstreamBlocked(w http.ResponseWriter, r *http.Request, status, retryAfter int) {
 	if status == http.StatusTooManyRequests {
 		setOutcome(r, "rate_limited")
 		writeRateLimitResponse(w, retryAfter)
-		return nil, false
+		return
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	w.Header().Set("Retry-After", strconv.Itoa(max(retryAfter, 1)))
 	setOutcome(r, "upstream_busy")
 	writeJSON(w, http.StatusServiceUnavailable, apiError{
 		Code:    http.StatusServiceUnavailable,
 		Message: "Upstream busy, try again shortly",
 	})
-	return nil, false
 }
 
 // Stop shuts down the budget limiter's cleanup goroutine.

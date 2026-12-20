@@ -42,10 +42,10 @@ type Deezer struct {
 	client *jsonClient
 }
 
-// NewDeezer builds a Deezer cover provider. Requests are paced to one every
-// 2 seconds even though Deezer permits roughly 50 per 5s, because the provider
-// is a tertiary fallback that is rarely hit and conservatism is free.
-func NewDeezer(baseURL, userAgent string, timeout time.Duration) (*Deezer, error) {
+// NewDeezer builds a Deezer cover provider. pace should be the same waiter the
+// metadata Deezer provider uses, so the two share one request budget; nil
+// falls back to a private pacer at one request every 2 seconds.
+func NewDeezer(baseURL, userAgent string, timeout time.Duration, pace pacer.Waiter) (*Deezer, error) {
 	baseURL = strings.TrimSpace(baseURL)
 	if baseURL == "" {
 		baseURL = "https://api.deezer.com"
@@ -56,9 +56,12 @@ func NewDeezer(baseURL, userAgent string, timeout time.Duration) (*Deezer, error
 	if timeout <= 0 {
 		return nil, fmt.Errorf("Deezer timeout must be positive")
 	}
+	if pace == nil {
+		pace = pacer.New(2 * time.Second)
+	}
 	return &Deezer{
 		base:   strings.TrimRight(baseURL, "/"),
-		client: &jsonClient{client: &http.Client{Timeout: timeout}, agent: userAgent, rate: pacer.New(2 * time.Second)},
+		client: &jsonClient{client: &http.Client{Timeout: timeout}, agent: userAgent, rate: pace},
 	}, nil
 }
 

@@ -1,0 +1,85 @@
+[
+  {
+    "request": "/api/lyrics/search?q=remote+artist",
+    "status": 200,
+    "upstream": {
+      "/search": 1
+    },
+    "body": [
+      {
+        "id": 1,
+        "name": "Remote Song",
+        "trackName": "Remote Song",
+        "artistName": "Remote Artist",
+        "albumName": "A",
+        "duration": 180,
+        "instrumental": false,
+        "plainLyrics": "remote plain",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "remote plain"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "Remote Other",
+        "trackName": "Remote Other",
+        "artistName": "Remote Artist",
+        "albumName": "",
+        "duration": 100,
+        "instrumental": true
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/search?q=remote+artist",
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "name": "Remote Song",
+        "trackName": "Remote Song",
+        "artistName": "Remote Artist",
+        "albumName": "A",
+        "duration": 180,
+        "instrumental": false,
+        "plainLyrics": "remote plain",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "remote plain"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "Remote Other",
+        "trackName": "Remote Other",
+        "artistName": "Remote Artist",
+        "albumName": "",
+        "duration": 100,
+        "instrumental": true
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Remote+Artist\u0026track_name=Remote+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Remote Song",
+      "trackName": "Remote Song",
+      "artistName": "Remote Artist",
+      "albumName": "A",
+      "duration": 180,
+      "instrumental": false,
+      "plainLyrics": "remote plain"
+    }
+  }
+]

@@ -135,9 +135,11 @@ Notes:
 - `PORT` is the only listen knob; the server binds **all interfaces**
   (`:PORT`). Do not expose it to the internet directly — see
   [Running a public instance](#running-a-public-instance).
-- `TRUST_PROXY=true` makes rate limiting use the first `X-Forwarded-For`
-  address. Enable it **only** behind a reverse proxy that overwrites that
-  header; otherwise clients can spoof their IP.
+- `TRUST_PROXY=true` makes rate limiting and the upstream budget use the
+  **last** `X-Forwarded-For` address — the one your reverse proxy appended.
+  Enable it **only** when exactly one reverse proxy sits in front of the
+  server and the server is not reachable directly; otherwise clients can
+  choose their own address.
 - The cover refresh window (`COVER_REFRESH_START_HOUR`/`END_HOUR`) uses
   server-local time, so set the machine's timezone deliberately.
 
@@ -203,8 +205,8 @@ example.com {
 }
 ```
 
-Caddy obtains certificates automatically and sets `X-Forwarded-For`, which is
-why `TRUST_PROXY=true` is safe here.
+Caddy obtains certificates automatically and appends the client address to
+`X-Forwarded-For`, which is why `TRUST_PROXY=true` is safe here.
 
 ### nginx
 
@@ -223,9 +225,10 @@ server {
 }
 ```
 
-For nginx, obtain certificates with certbot. The proxy must overwrite
-`X-Forwarded-For` (as both examples above do) before you enable
-`TRUST_PROXY=true`.
+For nginx, obtain certificates with certbot. Both examples append the real
+client address as the last `X-Forwarded-For` entry, which is the one the
+server reads with `TRUST_PROXY=true`; anything a client sends itself stays to
+the left of it and is ignored.
 
 ## Verifying the install
 

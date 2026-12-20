@@ -1,0 +1,395 @@
+[
+  {
+    "request": "/api/lyrics/search?include_rich_sync=true\u0026q=test+artist",
+    "status": 200,
+    "upstream": {
+      "/lyrics": 1
+    },
+    "body": [
+      {
+        "id": 1,
+        "name": "Plain Song",
+        "trackName": "Plain Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 200,
+        "instrumental": false,
+        "plainLyrics": "first line\nsecond line",
+        "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
+        "richSync": {
+          "content": {
+            "lines": [
+              [
+                1,
+                3,
+                "first line",
+                [
+                  [
+                    1,
+                    2,
+                    "first"
+                  ],
+                  [
+                    2,
+                    3,
+                    "line"
+                  ]
+                ]
+              ],
+              [
+                3,
+                5,
+                "second line",
+                [
+                  [
+                    3,
+                    4,
+                    "second"
+                  ],
+                  [
+                    4,
+                    5,
+                    "line"
+                  ]
+                ]
+              ]
+            ]
+          },
+          "format": "json",
+          "syncType": "word",
+          "source": "unison"
+        },
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "first line\nsecond line"
+          },
+          {
+            "provider": "unison",
+            "syncType": "word",
+            "format": "json",
+            "richSync": {
+              "content": {
+                "lines": [
+                  [
+                    1,
+                    3,
+                    "first line",
+                    [
+                      [
+                        1,
+                        2,
+                        "first"
+                      ],
+                      [
+                        2,
+                        3,
+                        "line"
+                      ]
+                    ]
+                  ],
+                  [
+                    3,
+                    5,
+                    "second line",
+                    [
+                      [
+                        3,
+                        4,
+                        "second"
+                      ],
+                      [
+                        4,
+                        5,
+                        "line"
+                      ]
+                    ]
+                  ]
+                ]
+              },
+              "format": "json",
+              "syncType": "word",
+              "source": "unison"
+            },
+            "plainLyrics": "first line\nsecond line",
+            "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "Other Song",
+        "trackName": "Other Song",
+        "artistName": "Test Artist",
+        "albumName": "",
+        "duration": 0,
+        "instrumental": false,
+        "plainLyrics": "other words",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "other words"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/search?include_rich_sync=true\u0026q=test+artist",
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "name": "Plain Song",
+        "trackName": "Plain Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 200,
+        "instrumental": false,
+        "plainLyrics": "first line\nsecond line",
+        "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
+        "richSync": {
+          "content": {
+            "lines": [
+              [
+                1,
+                3,
+                "first line",
+                [
+                  [
+                    1,
+                    2,
+                    "first"
+                  ],
+                  [
+                    2,
+                    3,
+                    "line"
+                  ]
+                ]
+              ],
+              [
+                3,
+                5,
+                "second line",
+                [
+                  [
+                    3,
+                    4,
+                    "second"
+                  ],
+                  [
+                    4,
+                    5,
+                    "line"
+                  ]
+                ]
+              ]
+            ]
+          },
+          "format": "json",
+          "syncType": "word",
+          "source": "unison"
+        },
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "first line\nsecond line"
+          },
+          {
+            "provider": "unison",
+            "syncType": "word",
+            "format": "json",
+            "richSync": {
+              "content": {
+                "lines": [
+                  [
+                    1,
+                    3,
+                    "first line",
+                    [
+                      [
+                        1,
+                        2,
+                        "first"
+                      ],
+                      [
+                        2,
+                        3,
+                        "line"
+                      ]
+                    ]
+                  ],
+                  [
+                    3,
+                    5,
+                    "second line",
+                    [
+                      [
+                        3,
+                        4,
+                        "second"
+                      ],
+                      [
+                        4,
+                        5,
+                        "line"
+                      ]
+                    ]
+                  ]
+                ]
+              },
+              "format": "json",
+              "syncType": "word",
+              "source": "unison"
+            },
+            "plainLyrics": "first line\nsecond line",
+            "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "Other Song",
+        "trackName": "Other Song",
+        "artistName": "Test Artist",
+        "albumName": "",
+        "duration": 0,
+        "instrumental": false,
+        "plainLyrics": "other words",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "other words"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/search?include_rich_sync=true\u0026q=plain+song\u0026sync_type=syllable",
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "name": "Plain Song",
+        "trackName": "Plain Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 200,
+        "instrumental": false,
+        "plainLyrics": "first line\nsecond line",
+        "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
+        "richSync": {
+          "content": {
+            "lines": [
+              [
+                1,
+                3,
+                "first line",
+                [
+                  [
+                    1,
+                    2,
+                    "first"
+                  ],
+                  [
+                    2,
+                    3,
+                    "line"
+                  ]
+                ]
+              ],
+              [
+                3,
+                5,
+                "second line",
+                [
+                  [
+                    3,
+                    4,
+                    "second"
+                  ],
+                  [
+                    4,
+                    5,
+                    "line"
+                  ]
+                ]
+              ]
+            ]
+          },
+          "format": "json",
+          "syncType": "word",
+          "source": "unison"
+        },
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "first line\nsecond line"
+          },
+          {
+            "provider": "unison",
+            "syncType": "word",
+            "format": "json",
+            "richSync": {
+              "content": {
+                "lines": [
+                  [
+                    1,
+                    3,
+                    "first line",
+                    [
+                      [
+                        1,
+                        2,
+                        "first"
+                      ],
+                      [
+                        2,
+                        3,
+                        "line"
+                      ]
+                    ]
+                  ],
+                  [
+                    3,
+                    5,
+                    "second line",
+                    [
+                      [
+                        3,
+                        4,
+                        "second"
+                      ],
+                      [
+                        4,
+                        5,
+                        "line"
+                      ]
+                    ]
+                  ]
+                ]
+              },
+              "format": "json",
+              "syncType": "word",
+              "source": "unison"
+            },
+            "plainLyrics": "first line\nsecond line",
+            "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n"
+          }
+        ]
+      }
+    ]
+  }
+]

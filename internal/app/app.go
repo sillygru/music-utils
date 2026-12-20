@@ -39,6 +39,9 @@ func Run(args []string) int {
 		return 1
 	}
 	logger := newLogger(cfg.LogLevel)
+	// Code without an injected logger (background goroutines, panic reports)
+	// logs through the default, so it must carry the same level and format.
+	slog.SetDefault(logger)
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	logger.Info("configuration loaded",
@@ -119,7 +122,7 @@ func Run(args []string) int {
 		return 1
 	}
 
-	server, cleanup := httpserver.NewManaged(cfg, metadataDB, lyricsDB, coverDB, logger)
+	server, cleanup := httpserver.New(cfg, metadataDB, lyricsDB, coverDB, logger)
 	defer cleanup()
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", server.Addr)
 	if err != nil {

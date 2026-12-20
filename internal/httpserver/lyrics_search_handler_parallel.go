@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/sillygru/music-utils/internal/db"
@@ -18,8 +17,8 @@ import (
 	"github.com/sillygru/music-utils/internal/ttml"
 )
 
-func searchLyricsHandlerParallel(metadataDB, lyricsDB *sql.DB, providers *lyricsProviders, fallbacks *fallbackGuard) http.HandlerFunc {
-	group := newLyricsSearchGroup()
+func searchLyricsHandler(bg *background, metadataDB, lyricsDB *sql.DB, providers *lyricsProviders, fallbacks *fallbackGuard) http.HandlerFunc {
+	group := newLyricsSearchGroup(bg)
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		searchQuery := names.CleanSearch(query.Get("q"))
@@ -49,47 +48,13 @@ func searchLyricsHandlerParallel(metadataDB, lyricsDB *sql.DB, providers *lyrics
 			var cachedResults []lyricsResponse
 			if json.Unmarshal(cached, &cachedResults) == nil {
 				setOutcome(r, "local_hit")
-				if includeRich {
-					for i := range cachedResults {
-						if cachedResults[i].ID > 0 {
-							if rich, err := db.FindRichLyrics(r.Context(), lyricsDB, cachedResults[i].ID, syncType); err == nil {
-								if !isWordRichEmpty(rich) {
-									setRichOnlyResponse(&cachedResults[i], rich)
-								}
-							} else if enriched := tryEnrichSearchResultFromDB(r, metadataDB, lyricsDB, &cachedResults[i], syncType); enriched {
-							} else if byName, err := db.FindRichLyricsByName(r.Context(), metadataDB, lyricsDB, cachedResults[i].TrackName, cachedResults[i].ArtistName, syncType); err == nil && !isWordRichEmpty(byName) {
-								setRichOnlyResponse(&cachedResults[i], byName)
-							} else if syncType != "" {
-								if byName2, err := db.FindRichLyricsByName(r.Context(), metadataDB, lyricsDB, cachedResults[i].TrackName, cachedResults[i].ArtistName, ""); err == nil && !isWordRichEmpty(byName2) {
-									setRichOnlyResponse(&cachedResults[i], byName2)
-								}
-							}
-						}
-					}
-				}
 				for i := range cachedResults {
-					if isWordRichEmptyRichSyncResult(cachedResults[i].RichSync) {
-						cachedResults[i].RichSync = nil
-					}
-					// lyricsResponse carries no per-result source, so the guard logs an empty one
-					// here; the repair itself is what matters.
-					cachedResults[i].SyncedLyrics = normalizeStoredSyncedLyrics(cachedResults[i].SyncedLyrics, "")
-					if cachedResults[i].PlainLyrics == "" && cachedResults[i].SyncedLyrics != "" {
-						cachedResults[i].PlainLyrics = ttml.ExtractPlainFromLRC(cachedResults[i].SyncedLyrics)
-					}
-					if cachedResults[i].PlainLyrics == "" || cachedResults[i].SyncedLyrics == "" {
-						for _, v := range cachedResults[i].Variants {
-							if cachedResults[i].PlainLyrics == "" && v.PlainLyrics != "" {
-								cachedResults[i].PlainLyrics = v.PlainLyrics
-							}
-							if cachedResults[i].SyncedLyrics == "" && v.SyncedLyrics != "" {
-								cachedResults[i].SyncedLyrics = ttml.CleanSyncedLyrics(v.SyncedLyrics)
-							}
-						}
-						if cachedResults[i].PlainLyrics == "" && cachedResults[i].SyncedLyrics != "" {
-							cachedResults[i].PlainLyrics = ttml.ExtractPlainFromLRC(cachedResults[i].SyncedLyrics)
+					if includeRich && cachedResults[i].ID > 0 {
+						if rich, err := cachedRichLyrics(r.Context(), metadataDB, lyricsDB, cachedResults[i].ID, cachedResults[i].TrackName, cachedResults[i].ArtistName, syncType); err == nil {
+							setRichOnlyResponse(&cachedResults[i], rich)
 						}
 					}
+					finalizeSearchResult(&cachedResults[i])
 				}
 				writeJSON(w, http.StatusOK, cachedResults)
 				return
@@ -108,32 +73,13 @@ func searchLyricsHandlerParallel(metadataDB, lyricsDB *sql.DB, providers *lyrics
 		}
 		skipRemote := includeRich && isExactLocalLyricsHit(localTracks, searchQuery, hintTrack, hintArtist)
 		results := group.lookup(r.Context(), cacheKey, func(ctx context.Context, publish func([]lyricsResponse)) {
-			runParallelLyricsSearch(ctx, publish, metadataDB, lyricsDB, providers, fallbacks, includeRich, syncType, skipRemote, clientIP(r, false), searchQuery, hintTrack, hintArtist, hintAlbum, videoID, limit, cacheKey)
+			runParallelLyricsSearch(ctx, publish, metadataDB, lyricsDB, providers, fallbacks, includeRich, syncType, skipRemote, fallbacks.clientKey(r), searchQuery, hintTrack, hintArtist, hintAlbum, videoID, limit, cacheKey)
 		})
 		if results == nil {
 			results = []lyricsResponse{}
 		}
 		for i := range results {
-			if isWordRichEmptyRichSyncResult(results[i].RichSync) {
-				results[i].RichSync = nil
-			}
-			results[i].SyncedLyrics = normalizeStoredSyncedLyrics(results[i].SyncedLyrics, "")
-			if results[i].PlainLyrics == "" && results[i].SyncedLyrics != "" {
-				results[i].PlainLyrics = ttml.ExtractPlainFromLRC(results[i].SyncedLyrics)
-			}
-			if results[i].PlainLyrics == "" || results[i].SyncedLyrics == "" {
-				for _, v := range results[i].Variants {
-					if results[i].PlainLyrics == "" && v.PlainLyrics != "" {
-						results[i].PlainLyrics = v.PlainLyrics
-					}
-					if results[i].SyncedLyrics == "" && v.SyncedLyrics != "" {
-						results[i].SyncedLyrics = ttml.CleanSyncedLyrics(v.SyncedLyrics)
-					}
-				}
-				if results[i].PlainLyrics == "" && results[i].SyncedLyrics != "" {
-					results[i].PlainLyrics = ttml.ExtractPlainFromLRC(results[i].SyncedLyrics)
-				}
-			}
+			finalizeSearchResult(&results[i])
 		}
 		sort.SliceStable(results, func(i, j int) bool {
 			return searchResponseScore(results[i]) > searchResponseScore(results[j])
@@ -189,149 +135,39 @@ func searchPersistResponse(ctx context.Context, metadataDB, lyricsDB *sql.DB, re
 	return response
 }
 
-func tryEnrichSearchResultFromDB(r *http.Request, metadataDB, lyricsDB *sql.DB, response *lyricsResponse, syncType string) bool {
-	if response == nil || response.ID <= 0 || lyricsDB == nil {
-		return false
+// finalizeSearchResult normalizes one search result for the response: drops
+// a rich payload with no timed words, repairs synced timings, and fills
+// whichever of plain and synced text is missing from the result's variants.
+func finalizeSearchResult(result *lyricsResponse) {
+	if isWordRichEmptyRichSyncResult(result.RichSync) {
+		result.RichSync = nil
 	}
-	if rich, err := db.FindRichLyrics(r.Context(), lyricsDB, response.ID, syncType); err == nil {
-		if isWordRichEmpty(rich) {
-			return false
-		}
-		setRichOnlyResponse(response, rich)
-		return true
-	}
-	if syncType != "" {
-		if rich, err := db.FindRichLyrics(r.Context(), lyricsDB, response.ID, ""); err == nil {
-			if isWordRichEmpty(rich) {
-				return false
-			}
-			setRichOnlyResponse(response, rich)
-			return true
-		}
-	}
-	if metadataDB != nil && response.ArtistName != "" {
-		if byName, err := db.FindRichLyricsByName(r.Context(), metadataDB, lyricsDB, response.TrackName, response.ArtistName, syncType); err == nil && !isWordRichEmpty(byName) {
-			setRichOnlyResponse(response, byName)
-			return true
-		}
-		if syncType != "" {
-			if byName, err := db.FindRichLyricsByName(r.Context(), metadataDB, lyricsDB, response.TrackName, response.ArtistName, ""); err == nil && !isWordRichEmpty(byName) {
-				setRichOnlyResponse(response, byName)
-				return true
-			}
-		}
-	}
-	return false
+	// lyricsResponse carries no per-result source, so the time-unit guard logs
+	// an empty one here; the repair itself is what matters.
+	result.SyncedLyrics = normalizeStoredSyncedLyrics(result.SyncedLyrics, "")
+	fillTextFromVariants(result)
 }
 
-func fetchLiveRichForSearchResults(ctx context.Context, lyricsDB *sql.DB, providers *lyricsProviders, fallbacks *fallbackGuard, results []lyricsResponse, syncType, clientKey string) error {
-	if providers == nil || lyricsDB == nil || len(results) == 0 {
-		return nil
+// fillTextFromVariants completes a response whose plain or synced text is
+// missing, first from its own synced text and then from its variants.
+func fillTextFromVariants(result *lyricsResponse) {
+	if result.PlainLyrics == "" && result.SyncedLyrics != "" {
+		result.PlainLyrics = ttml.ExtractPlainFromLRC(result.SyncedLyrics)
 	}
-
-	type candidate struct {
-		rich     *db.RichLyrics
-		priority int
+	if result.PlainLyrics != "" && result.SyncedLyrics != "" {
+		return
 	}
-
-	var resultsWG sync.WaitGroup
-	for i := range results {
-		if results[i].RichSync != nil || results[i].ID <= 0 {
-			continue
+	for _, v := range result.Variants {
+		if result.PlainLyrics == "" && v.PlainLyrics != "" {
+			result.PlainLyrics = v.PlainLyrics
 		}
-		resultsWG.Add(1)
-		go func(idx int) {
-			defer resultsWG.Done()
-			trackID := results[idx].ID
-			trackName := results[idx].TrackName
-			artistName := results[idx].ArtistName
-			albumName := results[idx].AlbumName
-			duration := results[idx].Duration
-
-			var best candidate
-			var mu sync.Mutex
-			var wg sync.WaitGroup
-
-			updateBest := func(c candidate) {
-				mu.Lock()
-				defer mu.Unlock()
-				if c.rich == nil || isWordRichEmpty(c.rich) {
-					return
-				}
-				if best.rich == nil || c.priority > best.priority {
-					best = c
-				}
-			}
-
-			if fallbacks != nil {
-				release, _, _, ok := fallbacks.acquireFor(ctx, clientKey)
-				if !ok {
-					return
-				}
-				defer release()
-			}
-
-			// LyricsPlus (priority 3)
-			if providers.lyricsPlusEnabled && providers.lyricsPlus != nil {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					remote, err := providers.lyricsPlus.Get(ctx, trackName, artistName, albumName, duration, "")
-					if err != nil || remote == nil || !remote.WordSynced {
-						return
-					}
-					var rich db.RichLyrics
-					if strings.TrimSpace(remote.TTML) != "" {
-						content, format, converted := compactRichSyncForStorage(remote.TTML, "ttml")
-						if !converted {
-							content, format = remote.TTML, "ttml"
-						}
-						rich = db.RichLyrics{TrackID: trackID, Content: content, Format: format, SyncType: "word", Source: "lyricsplus"}
-					} else if strings.TrimSpace(remote.RichJSON) != "" {
-						rich = db.RichLyrics{TrackID: trackID, Content: remote.RichJSON, Format: "json", SyncType: "word", Source: "lyricsplus"}
-					}
-					if rich.Content != "" && !isWordRichEmpty(&rich) {
-						if err := db.UpsertRichLyrics(ctx, lyricsDB, rich); err == nil {
-							if stored, err := db.FindRichLyrics(ctx, lyricsDB, trackID, "word"); err == nil && !isWordRichEmpty(stored) {
-								updateBest(candidate{rich: stored, priority: 3})
-							} else {
-								updateBest(candidate{rich: &rich, priority: 3})
-							}
-						}
-					}
-				}()
-			}
-
-			// Unison (priority 1)
-			if providers.richEnabled && providers.rich != nil {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					remote, err := providers.rich.Get(ctx, trackName, artistName, albumName)
-					if err != nil || remote == nil || !validRichSyncType(remote.SyncType) {
-						return
-					}
-					content, format, converted := compactRichSyncForStorage(remote.Content, remote.Format)
-					if !converted {
-						content, format = remote.Content, remote.Format
-					}
-					rich := db.RichLyrics{TrackID: trackID, Content: content, Format: format, SyncType: remote.SyncType, Source: remote.Source}
-					if !isWordRichEmpty(&rich) {
-						if err := db.UpsertRichLyrics(ctx, lyricsDB, rich); err == nil {
-							updateBest(candidate{rich: &rich, priority: 1})
-						}
-					}
-				}()
-			}
-
-			wg.Wait()
-			if best.rich != nil {
-				setRichOnlyResponse(&results[idx], best.rich)
-			}
-		}(i)
+		if result.SyncedLyrics == "" && v.SyncedLyrics != "" {
+			result.SyncedLyrics = ttml.CleanSyncedLyrics(v.SyncedLyrics)
+		}
 	}
-	resultsWG.Wait()
-	return nil
+	if result.PlainLyrics == "" && result.SyncedLyrics != "" {
+		result.PlainLyrics = ttml.ExtractPlainFromLRC(result.SyncedLyrics)
+	}
 }
 
 func isExactLocalLyricsHit(localTracks []db.TrackSearchResult, searchQuery, hintTrack, hintArtist string) bool {

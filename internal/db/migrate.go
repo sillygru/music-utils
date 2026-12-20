@@ -200,10 +200,6 @@ AND NOT EXISTS (SELECT 1 FROM cover_url_variants v WHERE v.cover_url_id = cu.id)
 	return nil
 }
 
-// Migrate remains a metadata-only convenience for package callers that only
-// need to initialize a metadata database.
-func Migrate(ctx context.Context, database *sql.DB) error { return MigrateMetadata(ctx, database) }
-
 func migrateSchema(ctx context.Context, database *sql.DB, filename string) error {
 	if database == nil {
 		return fmt.Errorf("database is nil")

@@ -1,0 +1,65 @@
+[
+  {
+    "request": "/api/lyrics/get?artist_name=Test+Artist\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=TEST+ARTIST\u0026track_name=plain+song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Test+Artist\u0026include_rich_sync=true\u0026track_name=Plain+Song",
+    "status": 200,
+    "upstream": {
+      "/lyrics": 2
+    },
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?artist_name=Test+Artist\u0026include_rich_sync=1\u0026sync_type=word\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+    }
+  }
+]

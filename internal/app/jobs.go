@@ -102,7 +102,14 @@ func RunJobTo(out, errOut io.Writer, args []string) int {
 		return 2
 	}
 
-	cfg := config.Load()
+	// A job paces and times out its upstream calls from the same settings the
+	// server uses, so a malformed value must stop it rather than be replaced by a
+	// default the operator did not choose.
+	cfg, err := config.LoadAndValidate()
+	if err != nil {
+		fmt.Fprintf(errOut, "jobs: invalid configuration: %v\n", err)
+		return 1
+	}
 	if strings.TrimSpace(*metadataPath) == "" {
 		*metadataPath = cfg.MetadataDBPath
 	}

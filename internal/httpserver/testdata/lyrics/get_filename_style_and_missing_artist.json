@@ -1,0 +1,47 @@
+[
+  {
+    "request": "/api/lyrics/get?track_name=Test+Artist+-+Plain+Song+%28Official+Music+Video%29",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+    }
+  },
+  {
+    "request": "/api/lyrics/get?album_name=First+Album\u0026track_name=Plain+Song",
+    "status": 200,
+    "body": {
+      "id": 1,
+      "name": "Plain Song",
+      "trackName": "Plain Song",
+      "artistName": "Test Artist",
+      "albumName": "First Album",
+      "duration": 200,
+      "instrumental": false,
+      "plainLyrics": "first line\nsecond line",
+      "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+    }
+  }
+]

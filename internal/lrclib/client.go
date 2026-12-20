@@ -62,11 +62,6 @@ type Client struct {
 	pace      pacer.Waiter
 }
 
-// New creates a client for baseURL, which should point at LRCLIB's /api path.
-func New(baseURL, userAgent string, timeout time.Duration) (*Client, error) {
-	return NewWithPacer(baseURL, userAgent, timeout, nil)
-}
-
 // NewWithPacer creates a client that spaces its requests using pace, falling
 // back to the client's own interval when pace is nil. A batch job passes a
 // pacer shared with the live server so a backfill yields to real traffic

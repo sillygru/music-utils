@@ -17,7 +17,6 @@ const (
 
 type cacheEntry struct {
 	result    *Result
-	persisted bool // set by handlers, not by the resolver
 	notFound  bool
 	expiresAt time.Time
 }

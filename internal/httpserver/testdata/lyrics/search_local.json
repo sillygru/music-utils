@@ -1,0 +1,145 @@
+[
+  {
+    "request": "/api/lyrics/search?q=test+artist",
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "name": "Plain Song",
+        "trackName": "Plain Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 200,
+        "instrumental": false,
+        "plainLyrics": "first line\nsecond line",
+        "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "line",
+            "format": "lrc",
+            "plainLyrics": "first line\nsecond line",
+            "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "Other Song",
+        "trackName": "Other Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 0,
+        "instrumental": false,
+        "plainLyrics": "other words",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "other words"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/search?q=test+artist",
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "name": "Plain Song",
+        "trackName": "Plain Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 200,
+        "instrumental": false,
+        "plainLyrics": "first line\nsecond line",
+        "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "line",
+            "format": "lrc",
+            "plainLyrics": "first line\nsecond line",
+            "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "Other Song",
+        "trackName": "Other Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 0,
+        "instrumental": false,
+        "plainLyrics": "other words",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "other words"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/search?limit=1\u0026q=plain+song",
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "name": "Plain Song",
+        "trackName": "Plain Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 200,
+        "instrumental": false,
+        "plainLyrics": "first line\nsecond line",
+        "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "line",
+            "format": "lrc",
+            "plainLyrics": "first line\nsecond line",
+            "syncedLyrics": "[00:01.00]first line\n[00:05.00]second line"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/search?artist_name=Test+Artist\u0026track_name=Other+Song",
+    "status": 200,
+    "body": [
+      {
+        "id": 2,
+        "name": "Other Song",
+        "trackName": "Other Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 0,
+        "instrumental": false,
+        "plainLyrics": "other words",
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "other words"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/search?q=nothing+matches+this",
+    "status": 200,
+    "body": []
+  }
+]

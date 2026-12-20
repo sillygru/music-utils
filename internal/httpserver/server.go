@@ -122,45 +122,24 @@ func wholeMilliseconds(d time.Duration) int64 {
 	return 1
 }
 
-// New creates the HTTP server with the default application configuration.
-// NewWithConfig should be used by the application when environment-based
-// configuration is available. Cover artwork uses an in-memory database.
-func New(port string, metadataDB, lyricsDB *sql.DB) *http.Server {
-	return NewWithConfig(config.Config{Port: port}, metadataDB, lyricsDB)
+// backgroundStopGrace is how long shutdown waits for detached upstream work
+// (already cancelled) to return before the databases it writes to are closed.
+const backgroundStopGrace = 10 * time.Second
+
+// New returns the HTTP server and a synchronous cleanup function that stops
+// every background worker the server started. Call cleanup after draining
+// requests (or when the server fails to start) and before closing the
+// databases.
+func New(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger *slog.Logger) (*http.Server, func()) {
+	return newServer(cfg, metadataDB, lyricsDB, coverDB, logger, newBackground())
 }
 
-// NewWithConfig creates the HTTP server and registers all application routes.
-// Cover artwork uses an in-memory database absent an explicit cover DB.
-func NewWithConfig(cfg config.Config, metadataDB, lyricsDB *sql.DB) *http.Server {
-	server, _ := NewWithLogger(cfg, metadataDB, lyricsDB, nil, slog.Default())
-	return server
-}
-
-// NewWithLogger is the injectable constructor used by the application and
-// tests that need deterministic logging or a custom LRCLIB endpoint. It
-// returns the server and the request-log writer, which is nil when request
-// logging is disabled. The writer is also registered with
-// RegisterOnShutdown, but Shutdown does not wait for those callbacks, so
-// callers that need the final records flushed (the application on graceful
-// shutdown, tests) must call Close themselves.
-func NewWithLogger(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger *slog.Logger) (*http.Server, *reqlog.Writer) {
-	server, requestLogs, cleanup := newServer(cfg, metadataDB, lyricsDB, coverDB, logger)
-	server.RegisterOnShutdown(cleanup)
-	return server, requestLogs
-}
-
-// NewManaged returns an HTTP server and a synchronous cleanup function.
-// Call cleanup after draining requests, or when the server fails to start.
-func NewManaged(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger *slog.Logger) (*http.Server, func()) {
-	server, _, cleanup := newServer(cfg, metadataDB, lyricsDB, coverDB, logger)
-	return server, cleanup
-}
-
-func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger *slog.Logger) (*http.Server, *reqlog.Writer, func()) {
+// newServer is New with the background runner supplied, so tests can wait for
+// detached upstream work to settle.
+func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger *slog.Logger, bg *background) (*http.Server, func()) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	setLyricsTimeUnitLogger(logger)
 
 	// The HTTP server and separate job processes share each provider's budget.
 	// iTunes also shares a pacer across the metadata and cover resolvers.
@@ -215,18 +194,7 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 	// shares the resolver (and so the shared upstream pacing) with the request
 	// path, and stands aside for a minute whenever real traffic arrives.
 	autofill := newMetadataAutofill(cfg, metadataDB, metadataResolver, logger)
-	coverResolver := newCoverResolver(cfg, logger, itunesPace)
-	var ownedCoverDB *sql.DB
-	if coverDB == nil {
-		var err error
-		coverDB, err = coverDatabase()
-		if err != nil {
-			logger.Error("open in-memory cover database", "error", err)
-			coverDB = &sql.DB{}
-		} else {
-			ownedCoverDB = coverDB
-		}
-	}
+	coverResolver := newCoverResolver(cfg, logger, itunesPace, deezerPace)
 
 	lyricsMisses := newLyricsMissCache()
 	fallbacks := newFallbackGuard(cfg)
@@ -255,10 +223,10 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 			mux.HandleFunc("GET "+statsSongsPath, statsSongsHandler(metadataDB))
 		}
 	}
-	mux.HandleFunc("GET /api/lyrics/get", getLyricsHandler(metadataDB, lyricsDB, providers, lyricsMisses, fallbacks))
-	mux.HandleFunc("GET /api/lyrics/search", searchLyricsHandlerParallel(metadataDB, lyricsDB, providers, fallbacks))
+	mux.HandleFunc("GET /api/lyrics/get", getLyricsHandler(bg, metadataDB, lyricsDB, providers, lyricsMisses, fallbacks))
+	mux.HandleFunc("GET /api/lyrics/search", searchLyricsHandler(bg, metadataDB, lyricsDB, providers, fallbacks))
 	mux.HandleFunc("GET /api/metadata/get", getMetadataHandler(metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled, autofill))
-	mux.HandleFunc("GET /api/metadata/search", searchMetadataHandlerWithUpstream(metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled))
+	mux.HandleFunc("GET /api/metadata/search", searchMetadataHandler(bg, metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/get", getCoverTopHandler(metadataDB, coverDB, coverResolver, fallbacks, cfg.CoverFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/artist", getEntityCoverSearchHandler(coverDB, coverResolver, fallbacks, db.CoverArtist, cfg.CoverFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/album", getEntityCoverSearchHandler(coverDB, coverResolver, fallbacks, db.CoverAlbum, cfg.CoverFallbackEnabled))
@@ -270,16 +238,12 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 	application := recoverMiddleware(corsMiddleware(autofill.trackActivity(replayCache.middleware(limiter.Handler(mux)))), logger)
 	server := &http.Server{
 		Addr:              ":" + normalizedPort(cfg.Port),
-		Handler:           requestLogger(application, logger, requestLogs),
+		Handler:           requestLogger(application, logger, requestLogs, cfg.TrustProxy),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		// WriteTimeout must cover the upstream queue wait (up to
-		// FALLBACK_QUEUE_WAIT_MS) plus the slowest upstream call
-		// (METADATA_TIMEOUT_MS / COVER_TIMEOUT_MS), or queued cache-missing
-		// requests are killed mid-flight before their upstream lookup returns.
-		WriteTimeout:   30 * time.Second,
-		IdleTimeout:    120 * time.Second,
-		MaxHeaderBytes: 1 << 20,
+		WriteTimeout:      writeTimeout(cfg),
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 	stopPacer := func() {}
 	if sharedItunes != nil {
@@ -291,6 +255,12 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 	jobWatch := newJobWatcher(metadataDB, metadataResolver, logger)
 	jobWatch.Start()
 	cleanup := sync.OnceFunc(func() {
+		// Detached upstream work goes first: it uses every other component
+		// below, and it must be done writing before the caller closes the
+		// databases.
+		if !bg.Stop(backgroundStopGrace) {
+			logger.Warn("background upstream work still running at shutdown", "grace", backgroundStopGrace)
+		}
 		stopPacer()
 		richLyricsMigrationStop()
 		jobWatch.Stop()
@@ -304,14 +274,22 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 				logger.Error("close request log", "error", err)
 			}
 		}
-		if ownedCoverDB != nil {
-			_ = ownedCoverDB.Close()
-		}
 	})
-	return server, requestLogs, cleanup
+	return server, cleanup
 }
 
-func newCoverResolver(cfg config.Config, logger *slog.Logger, itunesPace pacer.Waiter) *cover.Resolver {
+// writeTimeout bounds how long one response may take. It has to cover the
+// slowest path the configuration allows: waiting FALLBACK_QUEUE_WAIT_MS for an
+// upstream slot, then a cover lookup that can walk all three cover providers
+// one after another, plus headroom for pacing and the database. A fixed value
+// would let a configured wait be cut off mid-flight.
+func writeTimeout(cfg config.Config) time.Duration {
+	slowest := max(cfg.MetadataTimeoutMS, cfg.CoverTimeoutMS, cfg.LRCLIBTimeoutMS)
+	total := time.Duration(cfg.FallbackQueueWaitMS+3*slowest)*time.Millisecond + 15*time.Second
+	return max(total, 30*time.Second)
+}
+
+func newCoverResolver(cfg config.Config, logger *slog.Logger, itunesPace, deezerPace pacer.Waiter) *cover.Resolver {
 	timeout := time.Duration(cfg.CoverTimeoutMS) * time.Millisecond
 	userAgent := cfg.CoverUserAgent
 	var providers []cover.Provider
@@ -326,7 +304,7 @@ func newCoverResolver(cfg config.Config, logger *slog.Logger, itunesPace pacer.W
 	} else {
 		providers = append(providers, itunes)
 	}
-	if deezer, err := cover.NewDeezer(cfg.DeezerBaseURL, userAgent, timeout); err != nil {
+	if deezer, err := cover.NewDeezer(cfg.DeezerBaseURL, userAgent, timeout, deezerPace); err != nil {
 		logger.Error("configure Deezer cover provider", "error", err)
 	} else {
 		providers = append(providers, deezer)
@@ -335,20 +313,6 @@ func newCoverResolver(cfg config.Config, logger *slog.Logger, itunesPace pacer.W
 		return nil
 	}
 	return cover.NewResolver(providers...)
-}
-
-// coverDatabase opens an in-memory cover schema for callers that pass no
-// explicit cover DB (tests, New/NewWithConfig).
-func coverDatabase() (*sql.DB, error) {
-	database, err := db.Open(":memory:", db.Config{MmapSize: 1024 * 1024, CacheSizeKB: -2, MaxOpenConns: 1})
-	if err != nil {
-		return nil, err
-	}
-	if err := db.MigrateCover(context.Background(), database); err != nil {
-		_ = database.Close()
-		return nil, err
-	}
-	return database, nil
 }
 
 func newMetadataResolver(cfg config.Config, logger *slog.Logger, itunesPace, deezerPace pacer.Waiter) *metadata.Resolver {
@@ -423,19 +387,7 @@ func newMusixmatchClient(cfg config.Config, logger *slog.Logger, pace pacer.Wait
 }
 
 func newRichLyricsClient(cfg config.Config, logger *slog.Logger, pace pacer.Waiter) *richlyrics.Client {
-	baseURL := cfg.RichLyricsBaseURL
-	if strings.TrimSpace(baseURL) == "" {
-		baseURL = "https://unison.boidu.dev"
-	}
-	userAgent := cfg.RichLyricsUserAgent
-	if strings.TrimSpace(userAgent) == "" {
-		userAgent = "music-utils/" + version.Version + " (+https://gru0.dev)"
-	}
-	timeout := time.Duration(cfg.RichLyricsTimeoutMS) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	client, err := richlyrics.NewWithPacer(baseURL, userAgent, timeout, pace)
+	client, err := richlyrics.NewWithPacer(cfg.RichLyricsBaseURL, cfg.RichLyricsUserAgent, time.Duration(cfg.RichLyricsTimeoutMS)*time.Millisecond, pace)
 	if err != nil {
 		logger.Error("configure rich lyrics client", "error", err)
 		return nil
@@ -444,19 +396,7 @@ func newRichLyricsClient(cfg config.Config, logger *slog.Logger, pace pacer.Wait
 }
 
 func newLRCLIBClient(cfg config.Config, logger *slog.Logger, pace pacer.Waiter) *lrclib.Client {
-	baseURL := cfg.LRCLIBBaseURL
-	if strings.TrimSpace(baseURL) == "" {
-		baseURL = "https://lrclib.net/api"
-	}
-	userAgent := cfg.LRCLIBUserAgent
-	if strings.TrimSpace(userAgent) == "" {
-		userAgent = "music-utils/" + version.Version + " (+https://gru0.dev)"
-	}
-	timeout := time.Duration(cfg.LRCLIBTimeoutMS) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	client, err := lrclib.NewWithPacer(baseURL, userAgent, timeout, pace)
+	client, err := lrclib.NewWithPacer(cfg.LRCLIBBaseURL, cfg.LRCLIBUserAgent, time.Duration(cfg.LRCLIBTimeoutMS)*time.Millisecond, pace)
 	if err != nil {
 		logger.Error("configure LRCLIB client", "error", err)
 		return nil
@@ -474,7 +414,7 @@ func normalizedPort(port string) string {
 // boolptr returns a pointer to v for use with optional config parameters.
 func boolptr(v bool) *bool { return &v }
 
-func requestLogger(next http.Handler, logger *slog.Logger, logs *reqlog.Writer) http.Handler {
+func requestLogger(next http.Handler, logger *slog.Logger, logs *reqlog.Writer, trustProxy bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Liveness and version probes are polled by uptime checks and deploy
 		// scripts, so keep them out of the application and request logs.
@@ -492,7 +432,7 @@ func requestLogger(next http.Handler, logger *slog.Logger, logs *reqlog.Writer) 
 			"path", r.URL.Path,
 			"status", wrapped.statusCode(),
 			"duration_ms", time.Since(started).Seconds() * 1000,
-			"client_ip", clientIP(r, false),
+			"client_ip", clientIP(r, trustProxy),
 			"outcome", state.outcome,
 		}
 		if logs != nil {

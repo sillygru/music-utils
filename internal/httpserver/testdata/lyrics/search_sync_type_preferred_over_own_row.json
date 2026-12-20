@@ -1,0 +1,190 @@
+[
+  {
+    "request": "/api/lyrics/search?include_rich_sync=true\u0026q=plain+song\u0026sync_type=word",
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "name": "Plain Song",
+        "trackName": "Plain Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 200,
+        "instrumental": false,
+        "plainLyrics": "first line\nsecond line",
+        "syncedLyrics": "[00:01.00]sibling word line\n",
+        "richSync": {
+          "content": {
+            "lines": [
+              [
+                1,
+                4,
+                "sibling word line",
+                [
+                  [
+                    1,
+                    2,
+                    "sibling"
+                  ],
+                  [
+                    2,
+                    3,
+                    "word"
+                  ],
+                  [
+                    3,
+                    4,
+                    "line"
+                  ]
+                ]
+              ]
+            ]
+          },
+          "format": "json",
+          "syncType": "word",
+          "source": "lyricsplus"
+        },
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "first line\nsecond line"
+          },
+          {
+            "provider": "lyricsplus",
+            "syncType": "word",
+            "format": "json",
+            "richSync": {
+              "content": {
+                "lines": [
+                  [
+                    1,
+                    4,
+                    "sibling word line",
+                    [
+                      [
+                        1,
+                        2,
+                        "sibling"
+                      ],
+                      [
+                        2,
+                        3,
+                        "word"
+                      ],
+                      [
+                        3,
+                        4,
+                        "line"
+                      ]
+                    ]
+                  ]
+                ]
+              },
+              "format": "json",
+              "syncType": "word",
+              "source": "lyricsplus"
+            },
+            "plainLyrics": "first line\nsecond line",
+            "syncedLyrics": "[00:01.00]sibling word line\n"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "request": "/api/lyrics/search?include_rich_sync=true\u0026q=plain+song\u0026sync_type=word",
+    "status": 200,
+    "body": [
+      {
+        "id": 1,
+        "name": "Plain Song",
+        "trackName": "Plain Song",
+        "artistName": "Test Artist",
+        "albumName": "First Album",
+        "duration": 200,
+        "instrumental": false,
+        "plainLyrics": "first line\nsecond line",
+        "syncedLyrics": "[00:01.00]sibling word line\n",
+        "richSync": {
+          "content": {
+            "lines": [
+              [
+                1,
+                4,
+                "sibling word line",
+                [
+                  [
+                    1,
+                    2,
+                    "sibling"
+                  ],
+                  [
+                    2,
+                    3,
+                    "word"
+                  ],
+                  [
+                    3,
+                    4,
+                    "line"
+                  ]
+                ]
+              ]
+            ]
+          },
+          "format": "json",
+          "syncType": "word",
+          "source": "lyricsplus"
+        },
+        "variants": [
+          {
+            "provider": "lrclib",
+            "syncType": "plain",
+            "format": "lrc",
+            "plainLyrics": "first line\nsecond line"
+          },
+          {
+            "provider": "lyricsplus",
+            "syncType": "word",
+            "format": "json",
+            "richSync": {
+              "content": {
+                "lines": [
+                  [
+                    1,
+                    4,
+                    "sibling word line",
+                    [
+                      [
+                        1,
+                        2,
+                        "sibling"
+                      ],
+                      [
+                        2,
+                        3,
+                        "word"
+                      ],
+                      [
+                        3,
+                        4,
+                        "line"
+                      ]
+                    ]
+                  ]
+                ]
+              },
+              "format": "json",
+              "syncType": "word",
+              "source": "lyricsplus"
+            },
+            "plainLyrics": "first line\nsecond line",
+            "syncedLyrics": "[00:01.00]sibling word line\n"
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -48,13 +48,6 @@ type Client struct {
 	pace          pacer.Waiter
 }
 
-// New creates a client. searchBaseURL is the mobileservice host
-// (https://mobileservice.kugou.com), lyricsBaseURL the lyrics host
-// (https://lyrics.kugou.com).
-func New(searchBaseURL, lyricsBaseURL, userAgent string, timeout time.Duration) (*Client, error) {
-	return NewWithPacer(searchBaseURL, lyricsBaseURL, userAgent, timeout, nil)
-}
-
 // NewWithPacer creates a client that spaces its requests using pace, falling
 // back to the provider's own interval when pace is nil. A batch job passes a
 // pacer shared with the live server so a backfill yields to real traffic

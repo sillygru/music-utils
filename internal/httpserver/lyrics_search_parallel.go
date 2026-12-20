@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +20,6 @@ type lyricsSearchJob struct {
 
 	mu      sync.Mutex
 	results []lyricsResponse
-	cancel  context.CancelFunc
 }
 
 func (j *lyricsSearchJob) publish(results []lyricsResponse) {
@@ -44,12 +42,13 @@ func (j *lyricsSearchJob) snapshot() []lyricsResponse {
 }
 
 type lyricsSearchGroup struct {
+	bg   *background
 	mu   sync.Mutex
 	jobs map[string]*lyricsSearchJob
 }
 
-func newLyricsSearchGroup() *lyricsSearchGroup {
-	return &lyricsSearchGroup{jobs: make(map[string]*lyricsSearchJob)}
+func newLyricsSearchGroup(bg *background) *lyricsSearchGroup {
+	return &lyricsSearchGroup{bg: bg, jobs: make(map[string]*lyricsSearchJob)}
 }
 
 // lookup waits for all results that arrive before the deadline. Unlike exact
@@ -60,19 +59,17 @@ func (g *lyricsSearchGroup) lookup(ctx context.Context, key string, start func(c
 	g.mu.Lock()
 	job, exists := g.jobs[key]
 	if !exists {
-		jobCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		job = &lyricsSearchJob{done: make(chan struct{}), wake: make(chan struct{}, 1), cancel: cancel}
+		job = &lyricsSearchJob{done: make(chan struct{}), wake: make(chan struct{}, 1)}
 		g.jobs[key] = job
-		go func() {
+		g.bg.Go("lyrics search", backgroundJobTimeout, func(ctx context.Context) {
 			defer close(job.done)
-			defer cancel()
 			defer func() {
 				g.mu.Lock()
 				delete(g.jobs, key)
 				g.mu.Unlock()
 			}()
-			start(jobCtx, job.publish)
-		}()
+			start(ctx, job.publish)
+		})
 	}
 	g.mu.Unlock()
 
@@ -85,18 +82,6 @@ func (g *lyricsSearchGroup) lookup(ctx context.Context, key string, start func(c
 		return job.snapshot()
 	case <-ctx.Done():
 		return job.snapshot()
-	}
-}
-
-func (g *lyricsSearchGroup) stop() {
-	g.mu.Lock()
-	jobs := make([]*lyricsSearchJob, 0, len(g.jobs))
-	for _, job := range g.jobs {
-		jobs = append(jobs, job)
-	}
-	g.mu.Unlock()
-	for _, job := range jobs {
-		job.cancel()
 	}
 }
 
@@ -164,6 +149,7 @@ func runParallelLyricsSearch(
 	ordinaryWG.Add(1)
 	go func() {
 		defer ordinaryWG.Done()
+		defer logPanic("lyrics provider fan-out")
 		tracks, err := db.SearchTracks(ctx, metadataDB, lyricsDB, query, limit)
 		if err != nil {
 			return
@@ -172,24 +158,9 @@ func runParallelLyricsSearch(
 		for i := range tracks {
 			response := toLyricsResponse(&tracks[i].Track, &tracks[i].Lyrics)
 			appendLyricsVariant(&response, &response)
-			if richRequested && response.ID > 0 && lyricsDB != nil {
-				if rich, err := db.FindRichLyrics(ctx, lyricsDB, response.ID, syncType); err == nil {
-					if !isWordRichEmpty(rich) {
-						setRichOnlyResponse(&response, rich)
-					}
-				} else if syncType != "" {
-					if rich2, err2 := db.FindRichLyrics(ctx, lyricsDB, response.ID, ""); err2 == nil && !isWordRichEmpty(rich2) {
-						setRichOnlyResponse(&response, rich2)
-					}
-				}
-				if response.RichSync == nil && metadataDB != nil && response.ArtistName != "" {
-					if byName, err := db.FindRichLyricsByName(ctx, metadataDB, lyricsDB, response.TrackName, response.ArtistName, syncType); err == nil && !isWordRichEmpty(byName) {
-						setRichOnlyResponse(&response, byName)
-					} else if syncType != "" {
-						if byName2, err2 := db.FindRichLyricsByName(ctx, metadataDB, lyricsDB, response.TrackName, response.ArtistName, ""); err2 == nil && !isWordRichEmpty(byName2) {
-							setRichOnlyResponse(&response, byName2)
-						}
-					}
+			if richRequested && response.ID > 0 {
+				if rich, err := cachedRichLyrics(ctx, metadataDB, lyricsDB, response.ID, response.TrackName, response.ArtistName, syncType); err == nil {
+					setRichOnlyResponse(&response, rich)
 				}
 			}
 			local = append(local, response)
@@ -201,6 +172,7 @@ func runParallelLyricsSearch(
 		ordinaryWG.Add(1)
 		go func() {
 			defer ordinaryWG.Done()
+			defer logPanic("lyrics provider fan-out")
 			remote, err := providers.lrclib.Search(ctx, query)
 			if err != nil {
 				return
@@ -235,6 +207,7 @@ func runParallelLyricsSearch(
 			ordinaryWG.Add(1)
 			go func() {
 				defer ordinaryWG.Done()
+				defer logPanic("lyrics provider fan-out")
 				remote, err := providers.better.Get(ctx, title, hintArtist, hintAlbum, 0)
 				if err != nil {
 					return
@@ -243,20 +216,9 @@ func runParallelLyricsSearch(
 					TrackName: title, ArtistName: hintArtist, AlbumName: hintAlbum,
 					PlainLyrics: remote.PlainLyrics, SyncedLyrics: remote.SyncedLyrics,
 				}, "betterlyrics")
-				if remote.WordSynced && strings.TrimSpace(remote.TTML) != "" && resp.ID > 0 {
-					content, format, converted := compactRichSyncForStorage(remote.TTML, "ttml")
-					if !converted {
-						content, format = remote.TTML, "ttml"
-					}
-					rich := db.RichLyrics{TrackID: resp.ID, Content: content, Format: format, SyncType: "word", Source: "betterlyrics"}
-					if !isWordRichEmpty(&rich) {
-						if err := db.UpsertRichLyrics(ctx, lyricsDB, rich); err == nil {
-							if stored, err := db.FindRichLyrics(ctx, lyricsDB, resp.ID, "word"); err == nil && !isWordRichEmpty(stored) {
-								setRichOnlyResponse(&resp, stored)
-							} else {
-								setRichOnlyResponse(&resp, &rich)
-							}
-						}
+				if remote.WordSynced && strings.TrimSpace(remote.TTML) != "" {
+					if rich := storeRichLyrics(ctx, lyricsDB, resp.ID, remote.TTML, "ttml", "word", "betterlyrics"); rich != nil {
+						setRichOnlyResponse(&resp, rich)
 					}
 				}
 				merge([]lyricsResponse{resp})
@@ -266,6 +228,7 @@ func runParallelLyricsSearch(
 			ordinaryWG.Add(1)
 			go func() {
 				defer ordinaryWG.Done()
+				defer logPanic("lyrics provider fan-out")
 				remote, err := providers.kugou.Get(ctx, title, hintArtist, hintAlbum, 0)
 				if err != nil {
 					return
@@ -281,6 +244,7 @@ func runParallelLyricsSearch(
 			ordinaryWG.Add(1)
 			go func() {
 				defer ordinaryWG.Done()
+				defer logPanic("lyrics provider fan-out")
 				remote, err := providers.lyricsPlus.Get(ctx, title, hintArtist, hintAlbum, 0, "")
 				if err != nil {
 					return
@@ -290,33 +254,9 @@ func runParallelLyricsSearch(
 					AlbumName:   firstNonEmpty(remote.AlbumName, hintAlbum),
 					PlainLyrics: remote.PlainLyrics, SyncedLyrics: remote.SyncedLyrics,
 				}, "lyricsplus")
-				if remote.WordSynced && resp.ID > 0 {
-					if strings.TrimSpace(remote.TTML) != "" {
-						content, format, converted := compactRichSyncForStorage(remote.TTML, "ttml")
-						if !converted {
-							content, format = remote.TTML, "ttml"
-						}
-						rich := db.RichLyrics{TrackID: resp.ID, Content: content, Format: format, SyncType: "word", Source: "lyricsplus"}
-						if !isWordRichEmpty(&rich) {
-							if err := db.UpsertRichLyrics(ctx, lyricsDB, rich); err == nil {
-								if stored, err := db.FindRichLyrics(ctx, lyricsDB, resp.ID, "word"); err == nil && !isWordRichEmpty(stored) {
-									setRichOnlyResponse(&resp, stored)
-								} else {
-									setRichOnlyResponse(&resp, &rich)
-								}
-							}
-						}
-					} else if strings.TrimSpace(remote.RichJSON) != "" {
-						rich := db.RichLyrics{TrackID: resp.ID, Content: remote.RichJSON, Format: "json", SyncType: "word", Source: "lyricsplus"}
-						if !isWordRichEmpty(&rich) {
-							if err := db.UpsertRichLyrics(ctx, lyricsDB, rich); err == nil {
-								if stored, err := db.FindRichLyrics(ctx, lyricsDB, resp.ID, "word"); err == nil && !isWordRichEmpty(stored) {
-									setRichOnlyResponse(&resp, stored)
-								} else {
-									setRichOnlyResponse(&resp, &rich)
-								}
-							}
-						}
+				if remote.WordSynced {
+					if rich := storeLyricsPlusRich(ctx, lyricsDB, resp.ID, remote.TTML, remote.RichJSON); rich != nil {
+						setRichOnlyResponse(&resp, rich)
 					}
 				}
 				merge([]lyricsResponse{resp})
@@ -330,6 +270,7 @@ func runParallelLyricsSearch(
 			ordinaryWG.Add(1)
 			go func() {
 				defer ordinaryWG.Done()
+				defer logPanic("lyrics provider fan-out")
 				if providers.tubeLyricsEnabled {
 					if remote, err := providers.tube.GetOfficialLyrics(ctx, videoID); err == nil {
 						merge([]lyricsResponse{searchPersistResponse(ctx, metadataDB, lyricsDB, lrclib.RemoteResult{
@@ -361,42 +302,21 @@ func runParallelLyricsSearch(
 				continue
 			}
 			// Prefer cached rich so a warm entry costs no upstream request.
-			if rich, err := db.FindRichLyrics(ctx, lyricsDB, current[i].ID, syncType); err == nil && !isWordRichEmpty(rich) {
+			if rich, err := cachedRichLyrics(ctx, metadataDB, lyricsDB, current[i].ID, current[i].TrackName, current[i].ArtistName, syncType); err == nil {
 				setRichOnlyResponse(&current[i], rich)
 				continue
-			} else if syncType != "" {
-				if rich2, err2 := db.FindRichLyrics(ctx, lyricsDB, current[i].ID, ""); err2 == nil && !isWordRichEmpty(rich2) {
-					setRichOnlyResponse(&current[i], rich2)
-					continue
-				}
-			}
-			if metadataDB != nil && current[i].ArtistName != "" {
-				if byName, err := db.FindRichLyricsByName(ctx, metadataDB, lyricsDB, current[i].TrackName, current[i].ArtistName, syncType); err == nil && !isWordRichEmpty(byName) {
-					setRichOnlyResponse(&current[i], byName)
-					continue
-				} else if syncType != "" {
-					if byName2, err2 := db.FindRichLyricsByName(ctx, metadataDB, lyricsDB, current[i].TrackName, current[i].ArtistName, ""); err2 == nil && !isWordRichEmpty(byName2) {
-						setRichOnlyResponse(&current[i], byName2)
-						continue
-					}
-				}
 			}
 			richWG.Add(1)
 			go func(index int) {
 				defer richWG.Done()
+				defer logPanic("lyrics provider fan-out")
 				remote, err := providers.rich.Get(ctx, current[index].TrackName, current[index].ArtistName, current[index].AlbumName)
 				if err != nil || !validRichSyncType(remote.SyncType) {
 					return
 				}
-				content, format, converted := compactRichSyncForStorage(remote.Content, remote.Format)
-				if !converted {
-					content, format = remote.Content, remote.Format
+				if rich := storeRichLyrics(ctx, lyricsDB, current[index].ID, remote.Content, remote.Format, remote.SyncType, remote.Source); rich != nil {
+					setRichOnlyResponse(&current[index], rich)
 				}
-				rich := db.RichLyrics{TrackID: current[index].ID, Content: content, Format: format, SyncType: remote.SyncType, Source: remote.Source}
-				if err := db.UpsertRichLyrics(ctx, lyricsDB, rich); err != nil {
-					return
-				}
-				setRichOnlyResponse(&current[index], &rich)
 			}(i)
 		}
 		richWG.Wait()
@@ -432,22 +352,7 @@ func mergeSearchResponse(existing, incoming *lyricsResponse) {
 	if existing.SyncedLyrics != "" {
 		existing.SyncedLyrics = ttml.CleanSyncedLyrics(existing.SyncedLyrics)
 	}
-	if existing.PlainLyrics == "" && existing.SyncedLyrics != "" {
-		existing.PlainLyrics = ttml.ExtractPlainFromLRC(existing.SyncedLyrics)
-	}
-	if existing.PlainLyrics == "" || existing.SyncedLyrics == "" {
-		for _, v := range existing.Variants {
-			if existing.PlainLyrics == "" && v.PlainLyrics != "" {
-				existing.PlainLyrics = v.PlainLyrics
-			}
-			if existing.SyncedLyrics == "" && v.SyncedLyrics != "" {
-				existing.SyncedLyrics = ttml.CleanSyncedLyrics(v.SyncedLyrics)
-			}
-		}
-		if existing.PlainLyrics == "" && existing.SyncedLyrics != "" {
-			existing.PlainLyrics = ttml.ExtractPlainFromLRC(existing.SyncedLyrics)
-		}
-	}
+	fillTextFromVariants(existing)
 	if isWordRichEmptyRichSyncResult(existing.RichSync) {
 		existing.RichSync = nil
 	}
@@ -468,8 +373,4 @@ func searchResponseScore(result lyricsResponse) int {
 		return 1
 	}
 	return 0
-}
-
-func canonicalLyricsSearchKey(query string, limit int, includeRich bool, syncType string) string {
-	return strings.ToLower(strings.TrimSpace(query)) + "\x00" + strconv.Itoa(limit) + "\x00" + strconv.FormatBool(includeRich) + "\x00" + strings.ToLower(strings.TrimSpace(syncType))
 }

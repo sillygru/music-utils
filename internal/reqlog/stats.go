@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
@@ -534,13 +533,6 @@ func queryPercentile(ctx context.Context, db *sql.DB, totalCount int64, p float6
 	return latency.Int64
 }
 
-// SortDaily sorts DailyStat records chronologically.
-func SortDaily(daily []DailyStat) {
-	sort.Slice(daily, func(i, j int) bool {
-		return daily[i].Date < daily[j].Date
-	})
-}
-
 // readOnlyDSN builds a SQLite URI configured for read-only querying without
 // attempting to change journal modes or write to auto-vacuum metadata.
 func readOnlyDSN(path string) string {
@@ -555,4 +547,3 @@ func readOnlyDSN(path string) string {
 		"_pragma=temp_store(MEMORY)",
 	}, "&")
 }
-
