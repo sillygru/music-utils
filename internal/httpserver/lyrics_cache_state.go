@@ -13,6 +13,7 @@ import (
 	"github.com/sillygru/music-utils/internal/kugou"
 	"github.com/sillygru/music-utils/internal/lrclib"
 	"github.com/sillygru/music-utils/internal/lyricsplus"
+	"github.com/sillygru/music-utils/internal/lyricsrc"
 	"github.com/sillygru/music-utils/internal/musixmatch"
 	"github.com/sillygru/music-utils/internal/richlyrics"
 )
@@ -107,6 +108,7 @@ func definitiveMiss(err error) bool {
 	for _, notFound := range []error{
 		lrclib.ErrNotFound, richlyrics.ErrNotFound, applemusic.ErrNotFound, musixmatch.ErrNotFound,
 		betterlyrics.ErrNotFound, kugou.ErrNotFound, lyricsplus.ErrNotFound, innertube.ErrNotFound,
+		lyricsrc.ErrNotFound,
 	} {
 		if errors.Is(err, notFound) {
 			return true

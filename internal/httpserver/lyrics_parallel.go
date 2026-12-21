@@ -10,6 +10,7 @@ import (
 
 	"github.com/sillygru/music-utils/internal/db"
 	"github.com/sillygru/music-utils/internal/lrclib"
+	"github.com/sillygru/music-utils/internal/lyricsrc"
 	"github.com/sillygru/music-utils/internal/names"
 	"github.com/sillygru/music-utils/internal/richlyrics"
 )
@@ -226,6 +227,34 @@ func runParallelLyricsGet(
 		}
 		return result
 	})
+
+	// The lyricsrc-family providers all answer the same query with the same
+	// shape, so they share one block. Lyrics are stored under the requested
+	// identity, as BetterLyrics' are, so the next lookup of the same name hits.
+	query := lyricsrc.Query{Track: trackName, Artist: artistName, Album: albumName, Duration: duration, VideoID: videoID, ISRC: isrc}
+	for _, source := range providers.sources {
+		if source.VideoKeyed && videoID == "" {
+			continue
+		}
+		run(source.Name, true, func() *lyricsLookupResult {
+			started := time.Now()
+			remote, err := source.Provider.Get(ctx, query)
+			elapsed := time.Since(started)
+			if err != nil {
+				miss(source.Name, err)
+				return nil
+			}
+			track, lyrics, ok := stored(source.Name, textRow(remote.PlainLyrics, remote.SyncedLyrics))
+			if !ok {
+				return nil
+			}
+			result := &lyricsLookupResult{track: track, lyrics: lyrics, upstream: elapsed}
+			if remote.WordSynced {
+				result.rich = storeRichLyrics(ctx, lyricsDB, track.ID, remote.TTML, "ttml", "word", source.Name)
+			}
+			return result
+		})
+	}
 
 	if videoID != "" && providers.tube != nil {
 		run("youtube", providers.tubeLyricsEnabled, func() *lyricsLookupResult {

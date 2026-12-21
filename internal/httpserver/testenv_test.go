@@ -91,6 +91,12 @@ func newTestEnv(t *testing.T, env map[string]string) *testEnv {
 		"BETTERLYRICS_ENABLED":      "false",
 		"KUGOU_ENABLED":             "false",
 		"LYRICSPLUS_ENABLED":        "false",
+		"LIMUSIC_ENABLED":           "false",
+		"LRCRED_ENABLED":            "false",
+		"SIMPMUSIC_ENABLED":         "false",
+		"PAXSENIX_ENABLED":          "false",
+		"NETEASE_ENABLED":           "false",
+		"AMLL_ENABLED":              "false",
 		"YOUTUBE_LYRICS_ENABLED":    "false",
 		"YOUTUBE_SUBTITLE_ENABLED":  "false",
 		"METADATA_FALLBACK_ENABLED": "false",
@@ -102,7 +108,8 @@ func newTestEnv(t *testing.T, env map[string]string) *testEnv {
 		"APPLE_MUSIC_LYRICS_BASE_URL", "MUSIXMATCH_BASE_URL", "ITUNES_BASE_URL",
 		"DEEZER_BASE_URL", "LASTFM_BASE_URL", "BETTERLYRICS_BASE_URL",
 		"KUGOU_SEARCH_BASE_URL", "KUGOU_LYRICS_BASE_URL", "LYRICSPLUS_API_BASE_URL",
-		"YOUTUBE_BASE_URL",
+		"YOUTUBE_BASE_URL", "LIMUSIC_BASE_URL", "LRCRED_BASE_URL", "SIMPMUSIC_BASE_URL",
+		"PAXSENIX_BASE_URL", "PAXSENIX_SEARCH_BASE_URL", "NETEASE_BASE_URL", "AMLL_BASE_URL",
 	} {
 		baseline[name] = upstream.URL
 	}

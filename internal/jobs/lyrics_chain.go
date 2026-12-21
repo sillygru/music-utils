@@ -15,7 +15,9 @@ import (
 	"github.com/sillygru/music-utils/internal/db"
 	"github.com/sillygru/music-utils/internal/kugou"
 	"github.com/sillygru/music-utils/internal/lrclib"
+	"github.com/sillygru/music-utils/internal/lyricsources"
 	"github.com/sillygru/music-utils/internal/lyricsplus"
+	"github.com/sillygru/music-utils/internal/lyricsrc"
 	"github.com/sillygru/music-utils/internal/musixmatch"
 	"github.com/sillygru/music-utils/internal/pacer"
 	"github.com/sillygru/music-utils/internal/upstream"
@@ -184,6 +186,7 @@ var providerMisses = []error{
 	lyricsplus.ErrNotFound,
 	musixmatch.ErrNotFound,
 	applemusic.ErrNotFound,
+	lyricsrc.ErrNotFound,
 }
 
 // isNotFound reports whether err is a provider's own "no such song" answer rather
@@ -322,6 +325,26 @@ func newLyricsBackfillResolver(cfg config.Config, metadataDB *sql.DB, idleGap ti
 				return &db.Lyrics{PlainLyrics: remote.PlainLyrics, SyncedLyrics: remote.SyncedLyrics}, nil
 			})
 		}
+	}
+
+	// The lyricsrc-family providers come after the established ones, so a tie
+	// keeps the provider with the longest track record. Limusic and SimpMusic
+	// are keyed by YouTube video ID, which a library row does not have, so they
+	// are left out of the job entirely.
+	sources, sourceErrs := lyricsources.Build(cfg, false, func(name string, _ time.Duration) pacer.Waiter {
+		return share(name)
+	})
+	for _, err := range sourceErrs {
+		fmt.Fprintf(errOut, "skip provider: %v\n", err)
+	}
+	for _, source := range sources {
+		resolver.add(source.Name, func(ctx context.Context, work db.LyricsWork) (*db.Lyrics, error) {
+			remote, err := source.Provider.Get(ctx, lyricsrc.Query{Track: work.Name, Artist: work.Artist, Album: work.Album, Duration: work.Duration, ISRC: work.ISRC})
+			if err != nil {
+				return nil, err
+			}
+			return &db.Lyrics{PlainLyrics: remote.PlainLyrics, SyncedLyrics: remote.SyncedLyrics}, nil
+		})
 	}
 
 	// Apple Music is absent because it only ever returns a TTML rich-sync

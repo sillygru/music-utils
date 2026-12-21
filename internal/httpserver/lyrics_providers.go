@@ -12,6 +12,7 @@ import (
 	"github.com/sillygru/music-utils/internal/innertube"
 	"github.com/sillygru/music-utils/internal/kugou"
 	"github.com/sillygru/music-utils/internal/lrclib"
+	"github.com/sillygru/music-utils/internal/lyricsources"
 	"github.com/sillygru/music-utils/internal/lyricsplus"
 	"github.com/sillygru/music-utils/internal/musixmatch"
 	"github.com/sillygru/music-utils/internal/pacer"
@@ -109,6 +110,9 @@ type lyricsProviders struct {
 	kugou      *kugou.Client
 	lyricsPlus *lyricsplus.Client
 	tube       *innertube.Client
+	// sources are the lyricsrc-family providers (LrcRed, AMLL, Paxsenix,
+	// NetEase, Limusic, SimpMusic), already filtered to the enabled ones.
+	sources []lyricsources.Source
 
 	lrclibEnabled       bool
 	richEnabled         bool
@@ -130,6 +134,7 @@ func newLyricsProviders(
 	kugouClient *kugou.Client,
 	lyricsPlusClient *lyricsplus.Client,
 	tubeClient *innertube.Client,
+	sources []lyricsources.Source,
 	cfg config.Config,
 ) *lyricsProviders {
 	return &lyricsProviders{
@@ -141,6 +146,7 @@ func newLyricsProviders(
 		kugou:      kugouClient,
 		lyricsPlus: lyricsPlusClient,
 		tube:       tubeClient,
+		sources:    sources,
 
 		lrclibEnabled:       cfg.LRCLIBFallbackEnabled,
 		richEnabled:         cfg.RichLyricsEnabled,
@@ -190,7 +196,7 @@ func (p *lyricsProviders) anyEnabled(richRequested bool) bool {
 	if p.tube != nil && (p.tubeLyricsEnabled || p.tubeSubtitleEnabled) {
 		return true
 	}
-	return false
+	return len(p.sources) > 0
 }
 
 func newBetterLyricsClient(cfg config.Config, logger *slog.Logger, pace pacer.Waiter) *betterlyrics.Client {

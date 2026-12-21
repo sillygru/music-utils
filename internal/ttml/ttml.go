@@ -158,6 +158,24 @@ type spanContext struct {
 	end        string
 	text       strings.Builder
 	background bool
+	auxiliary  bool
+}
+
+// AuxiliarySpan reports whether a span carries a translation, romanization or
+// pronunciation of the line rather than the sung text itself. Such spans are
+// left out of the line text so a translated document reads as the original.
+func AuxiliarySpan(role string) bool {
+	role = strings.ToLower(role)
+	return strings.Contains(role, "translation") || strings.Contains(role, "roman") || strings.Contains(role, "pronunciation")
+}
+
+func insideAuxiliary(spans []spanContext) bool {
+	for _, span := range spans {
+		if span.auxiliary {
+			return true
+		}
+	}
+	return false
 }
 
 func readParagraph(decoder *xml.Decoder, start xml.StartElement) (Line, error) {
@@ -196,10 +214,12 @@ func readParagraph(decoder *xml.Decoder, start xml.StartElement) (Line, error) {
 				begin, _ := attr(value, "begin")
 				end, _ := attr(value, "end")
 				background := line.Background
-				if role, ok := attr(value, "role"); ok && strings.Contains(strings.ToLower(role), "background") {
-					background = true
+				auxiliary := false
+				if role, ok := attr(value, "role"); ok {
+					background = background || strings.Contains(strings.ToLower(role), "background")
+					auxiliary = AuxiliarySpan(role)
 				}
-				spans = append(spans, spanContext{begin: begin, end: end, background: background})
+				spans = append(spans, spanContext{begin: begin, end: end, background: background, auxiliary: auxiliary})
 			} else if strings.EqualFold(value.Name.Local, "br") {
 				lineText.WriteByte('\n')
 			}
@@ -207,7 +227,7 @@ func readParagraph(decoder *xml.Decoder, start xml.StartElement) (Line, error) {
 			if strings.EqualFold(value.Name.Local, "span") && len(spans) > 0 {
 				span := spans[len(spans)-1]
 				spans = spans[:len(spans)-1]
-				if text := strings.TrimSpace(span.text.String()); text != "" {
+				if text := strings.TrimSpace(span.text.String()); text != "" && !span.auxiliary && !insideAuxiliary(spans) {
 					begin, beginOK := ParseTime(span.begin)
 					end, endOK := ParseTime(span.end)
 					if beginOK && endOK {
@@ -222,7 +242,9 @@ func readParagraph(decoder *xml.Decoder, start xml.StartElement) (Line, error) {
 				return line, nil
 			}
 		case xml.CharData:
-			lineText.Write([]byte(value))
+			if !insideAuxiliary(spans) {
+				lineText.Write([]byte(value))
+			}
 			if len(spans) > 0 {
 				spans[len(spans)-1].text.Write([]byte(value))
 			}

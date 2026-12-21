@@ -63,8 +63,17 @@ const (
 	defaultKugouLyricsBaseURL       = "https://lyrics.kugou.com"
 	defaultKugouTimeoutMS           = 10000
 	defaultLyricsPlusEnabled        = true
-	defaultLyricsPlusAPIBaseURL     = "https://lyrics-api.binimum.org"
+	defaultLyricsPlusAPIBaseURL     = ""
 	defaultLyricsPlusTimeoutMS      = 10000
+	defaultLimusicBaseURL           = "https://lyrics.limusic.app"
+	defaultLrcRedBaseURL            = "https://lrc.red"
+	defaultSimpMusicBaseURL         = "https://api-lyrics.simpmusic.org"
+	defaultSimpMusicUserAgent       = "SimpMusicLyrics/1.0"
+	defaultPaxsenixBaseURL          = "https://lyrics.paxsenix.org"
+	defaultPaxsenixSearchBaseURL    = "https://itunes.apple.com"
+	defaultNetEaseBaseURL           = "https://music.163.com"
+	defaultAMLLBaseURL              = "https://api.amll.dev"
+	defaultLyricsSourceTimeoutMS    = 8000
 	defaultYouTubeLyricsEnabled     = true
 	defaultYouTubeSubtitleEnabled   = true
 	defaultYouTubeBaseURL           = "https://music.youtube.com/youtubei/v1"
@@ -90,7 +99,7 @@ const (
 // dealing with an upstream that has started throttling and needs the request path
 // slowed globally. Left unset, each upstream keeps its own rate, because those
 // rates are not interchangeable: LRCLIB, BetterLyrics and Musixmatch are asked five
-// times a second while KuGou is asked twice. One number for both is either too
+// times a second while KuGou, Paxsenix and NetEase are asked twice. One number for all is either too
 // aggressive for the slower provider or too timid for the faster ones, so the
 // default is that no number is set and the per-provider constants stand.
 func (c Config) UpstreamUserInterval(providerDefault time.Duration) time.Duration {
@@ -134,7 +143,7 @@ func (c Config) UpstreamJobInterval() time.Duration {
 //
 // The lyrics job is slower than the metadata job because it spends its budget
 // differently, not because a lyrics answer matters less. It asks every configured
-// provider about every song, so one song costs five or six requests rather than the
+// provider about every song, so one song costs eight or nine requests rather than the
 // metadata job's two, and a full library pass multiplies that by every track in
 // it. One number for both jobs would have to be either too slow for a metadata
 // lookup that touches two upstreams or too fast for a lyrics pass that touches
@@ -215,6 +224,12 @@ type Config struct {
 	LyricsPlusMirrors         []string
 	LyricsPlusUserAgent       string
 	LyricsPlusTimeoutMS       int
+	Limusic                   LyricsSource
+	LrcRed                    LyricsSource
+	SimpMusic                 LyricsSource
+	Paxsenix                  LyricsSource
+	NetEase                   LyricsSource
+	AMLL                      LyricsSource
 	YouTubeLyricsEnabled      bool
 	YouTubeSubtitleEnabled    bool
 	YouTubeBaseURL            string
@@ -308,6 +323,12 @@ func Load() (Config, error) {
 		LyricsPlusMirrors:         e.list("LYRICSPLUS_MIRRORS"),
 		LyricsPlusUserAgent:       e.str("LYRICSPLUS_USER_AGENT", defaultUserAgent),
 		LyricsPlusTimeoutMS:       e.positive("LYRICSPLUS_TIMEOUT_MS", defaultLyricsPlusTimeoutMS),
+		Limusic:                   e.lyricsSource("LIMUSIC", defaultLimusicBaseURL, "", defaultUserAgent),
+		LrcRed:                    e.lyricsSource("LRCRED", defaultLrcRedBaseURL, "", defaultUserAgent),
+		SimpMusic:                 e.lyricsSource("SIMPMUSIC", defaultSimpMusicBaseURL, "", defaultSimpMusicUserAgent),
+		Paxsenix:                  e.lyricsSource("PAXSENIX", defaultPaxsenixBaseURL, defaultPaxsenixSearchBaseURL, defaultUserAgent),
+		NetEase:                   e.lyricsSource("NETEASE", defaultNetEaseBaseURL, "", defaultUserAgent),
+		AMLL:                      e.lyricsSource("AMLL", defaultAMLLBaseURL, "", defaultUserAgent),
 		YouTubeLyricsEnabled:      e.bool("YOUTUBE_LYRICS_ENABLED", defaultYouTubeLyricsEnabled),
 		YouTubeSubtitleEnabled:    e.bool("YOUTUBE_SUBTITLE_ENABLED", defaultYouTubeSubtitleEnabled),
 		YouTubeBaseURL:            e.str("YOUTUBE_BASE_URL", defaultYouTubeBaseURL),
@@ -416,6 +437,11 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.LRCLIBUserAgent) == "" {
 		return fmt.Errorf("LRCLIB_USER_AGENT must not be empty")
 	}
+	for _, source := range c.LyricsSources() {
+		if err := source.validate(); err != nil {
+			return err
+		}
+	}
 	for name, value := range map[string]string{
 		"BETTERLYRICS_USER_AGENT": c.BetterLyricsUserAgent,
 		"KUGOU_USER_AGENT":        c.KugouUserAgent,
@@ -441,12 +467,17 @@ func (c Config) Validate() error {
 		"BETTERLYRICS_BASE_URL":        c.BetterLyricsBaseURL,
 		"KUGOU_SEARCH_BASE_URL":        c.KugouSearchBaseURL,
 		"KUGOU_LYRICS_BASE_URL":        c.KugouLyricsBaseURL,
-		"LYRICSPLUS_API_BASE_URL":      c.LyricsPlusAPIBaseURL,
 		"YOUTUBE_BASE_URL":             c.YouTubeBaseURL,
 	} {
 		baseURL, err := url.Parse(strings.TrimSpace(value))
 		if err != nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" {
 			return fmt.Errorf("%s must be an http or https URL", name)
+		}
+	}
+	if value := strings.TrimSpace(c.LyricsPlusAPIBaseURL); value != "" {
+		baseURL, err := url.Parse(value)
+		if err != nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" {
+			return fmt.Errorf("LYRICSPLUS_API_BASE_URL must be empty or an http or https URL")
 		}
 	}
 	if strings.TrimSpace(c.MetadataUserAgent) == "" {
@@ -588,4 +619,61 @@ func (e *envReader) statsEndpoints(name string) []string {
 		}
 	}
 	return endpoints
+}
+
+// LyricsSource is the configuration shared by the lyricsrc-family providers
+// (Limusic, LrcRed, SimpMusic, Paxsenix, NetEase, AMLL). Each reads
+// <PREFIX>_ENABLED, <PREFIX>_BASE_URL, <PREFIX>_USER_AGENT and
+// <PREFIX>_TIMEOUT_MS; Paxsenix also reads PAXSENIX_SEARCH_BASE_URL.
+type LyricsSource struct {
+	Prefix        string
+	Enabled       bool
+	BaseURL       string
+	SearchBaseURL string
+	UserAgent     string
+	TimeoutMS     int
+}
+
+// Timeout is the source's request timeout.
+func (s LyricsSource) Timeout() time.Duration {
+	return time.Duration(s.TimeoutMS) * time.Millisecond
+}
+
+// LyricsSources lists every lyricsrc-family provider's configuration.
+func (c Config) LyricsSources() []LyricsSource {
+	return []LyricsSource{c.Limusic, c.LrcRed, c.SimpMusic, c.Paxsenix, c.NetEase, c.AMLL}
+}
+
+func (e *envReader) lyricsSource(prefix, baseURL, searchBaseURL, userAgent string) LyricsSource {
+	source := LyricsSource{
+		Prefix:    prefix,
+		Enabled:   e.bool(prefix+"_ENABLED", true),
+		BaseURL:   e.str(prefix+"_BASE_URL", baseURL),
+		UserAgent: e.str(prefix+"_USER_AGENT", userAgent),
+		TimeoutMS: e.positive(prefix+"_TIMEOUT_MS", defaultLyricsSourceTimeoutMS),
+	}
+	if searchBaseURL != "" {
+		source.SearchBaseURL = e.str(prefix+"_SEARCH_BASE_URL", searchBaseURL)
+	}
+	return source
+}
+
+func (s LyricsSource) validate() error {
+	if s.TimeoutMS < 1 {
+		return fmt.Errorf("%s_TIMEOUT_MS must be positive", s.Prefix)
+	}
+	if strings.TrimSpace(s.UserAgent) == "" {
+		return fmt.Errorf("%s_USER_AGENT must not be empty", s.Prefix)
+	}
+	urls := map[string]string{s.Prefix + "_BASE_URL": s.BaseURL}
+	if s.Prefix == "PAXSENIX" {
+		urls[s.Prefix+"_SEARCH_BASE_URL"] = s.SearchBaseURL
+	}
+	for name, value := range urls {
+		baseURL, err := url.Parse(strings.TrimSpace(value))
+		if err != nil || (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" {
+			return fmt.Errorf("%s must be an http or https URL", name)
+		}
+	}
+	return nil
 }

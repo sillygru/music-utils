@@ -20,6 +20,7 @@ import (
 	"github.com/sillygru/music-utils/internal/innertube"
 	"github.com/sillygru/music-utils/internal/kugou"
 	"github.com/sillygru/music-utils/internal/lrclib"
+	"github.com/sillygru/music-utils/internal/lyricsources"
 	"github.com/sillygru/music-utils/internal/lyricsplus"
 	"github.com/sillygru/music-utils/internal/metadata"
 	"github.com/sillygru/music-utils/internal/musixmatch"
@@ -173,6 +174,12 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 	betterClient := newBetterLyricsClient(cfg, logger, lyricsPace.user(betterlyrics.LeaseName, cfg.UpstreamUserInterval(betterlyrics.RequestInterval)))
 	kugouClient := newKugouClient(cfg, logger, lyricsPace.user(kugou.LeaseName, cfg.UpstreamUserInterval(kugou.RequestInterval)))
 	lyricsPlusClient := newLyricsPlusClient(cfg, logger, lyricsPace.user(lyricsplus.LeaseName, cfg.UpstreamUserInterval(lyricsplus.RequestInterval)))
+	sources, sourceErrs := lyricsources.Build(cfg, true, func(name string, interval time.Duration) pacer.Waiter {
+		return lyricsPace.user(name, cfg.UpstreamUserInterval(interval))
+	})
+	for _, err := range sourceErrs {
+		logger.Error("configure lyrics provider", "error", err)
+	}
 	tubeClient := newInnerTubeClient(cfg, logger, pacer.New(cfg.UpstreamUserInterval(innertube.RequestInterval)))
 	richLyricsMigrationStop := startRichLyricsMigration(lyricsDB, logger)
 	var requestLogs *reqlog.Writer
@@ -199,7 +206,7 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 	lyricsMisses := newLyricsMissCache()
 	fallbacks := newFallbackGuard(cfg)
 	coverRefresher := newCoverRefreshJob(cfg, coverDB, coverResolver, logger)
-	providers := newLyricsProviders(client, richClient, appleClient, musixClient, betterClient, kugouClient, lyricsPlusClient, tubeClient, cfg)
+	providers := newLyricsProviders(client, richClient, appleClient, musixClient, betterClient, kugouClient, lyricsPlusClient, tubeClient, sources, cfg)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/healthz", healthz)
 	mux.HandleFunc("GET /api/version", versionHandler)

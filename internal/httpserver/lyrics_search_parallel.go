@@ -11,6 +11,7 @@ import (
 
 	"github.com/sillygru/music-utils/internal/db"
 	"github.com/sillygru/music-utils/internal/lrclib"
+	"github.com/sillygru/music-utils/internal/lyricsrc"
 	"github.com/sillygru/music-utils/internal/ttml"
 )
 
@@ -256,6 +257,37 @@ func runParallelLyricsSearch(
 				}, "lyricsplus")
 				if remote.WordSynced {
 					if rich := storeLyricsPlusRich(ctx, lyricsDB, resp.ID, remote.TTML, remote.RichJSON); rich != nil {
+						setRichOnlyResponse(&resp, rich)
+					}
+				}
+				merge([]lyricsResponse{resp})
+			}()
+		}
+	}
+
+	// The lyricsrc-family providers: name-keyed ones on the structured hints,
+	// video-keyed ones only when a video ID was supplied.
+	if title != "" && (!skipRemote || allowMetadataRich) && remoteAllowed {
+		query := lyricsrc.Query{Track: title, Artist: hintArtist, Album: hintAlbum, VideoID: videoID}
+		for _, source := range providers.sources {
+			if source.VideoKeyed && (videoID == "" || skipRemote) {
+				continue
+			}
+			ordinaryWG.Add(1)
+			go func() {
+				defer ordinaryWG.Done()
+				defer logPanic("lyrics provider fan-out")
+				remote, err := source.Provider.Get(ctx, query)
+				if err != nil {
+					return
+				}
+				resp := searchPersistResponse(ctx, metadataDB, lyricsDB, lrclib.RemoteResult{
+					TrackName: firstNonEmpty(remote.TrackName, title), ArtistName: firstNonEmpty(remote.ArtistName, hintArtist),
+					AlbumName: firstNonEmpty(remote.AlbumName, hintAlbum), Duration: remote.Duration,
+					PlainLyrics: remote.PlainLyrics, SyncedLyrics: remote.SyncedLyrics,
+				}, source.Name)
+				if remote.WordSynced && strings.TrimSpace(remote.TTML) != "" {
+					if rich := storeRichLyrics(ctx, lyricsDB, resp.ID, remote.TTML, "ttml", "word", source.Name); rich != nil {
 						setRichOnlyResponse(&resp, rich)
 					}
 				}

@@ -61,10 +61,14 @@ type hint struct {
 // pacer shared with the live server so a backfill yields to real traffic
 // instead of competing with it for the same upstream budget.
 func NewWithPacer(apiBaseURL string, mirrors []string, userAgent string, timeout time.Duration, pace pacer.Waiter) (*Client, error) {
+	// The Binimum index is optional: its old host now redirects to lrc.red, which
+	// the server queries directly as its own provider.
 	apiBaseURL = strings.TrimRight(strings.TrimSpace(apiBaseURL), "/")
-	parsed, err := url.Parse(apiBaseURL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("invalid LyricsPlus API URL")
+	if apiBaseURL != "" {
+		parsed, err := url.Parse(apiBaseURL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return nil, fmt.Errorf("invalid LyricsPlus API URL")
+		}
 	}
 	cleaned := make([]string, 0, len(mirrors))
 	for _, mirror := range mirrors {
@@ -98,14 +102,13 @@ const RequestInterval = 300 * time.Millisecond
 // rename from silently turning a shared budget into two private ones.
 const LeaseName = "lyricsplus"
 
-// DefaultMirrors is the verified-reachable mirror list. The other Metrolist
-// mirrors were dropped after they stopped resolving: atomix.one serves a cert
-// that does not cover the hostname, and the Vercel host returns 402
-// DEPLOYMENT_DISABLED.
+// DefaultMirrors is the verified-reachable mirror list. The other mirrors were
+// dropped after they stopped resolving: atomix.one serves a cert that does not
+// cover the hostname, the Vercel host returns 402 DEPLOYMENT_DISABLED, and
+// prjkltla.my.id is down again.
 func DefaultMirrors() []string {
 	return []string{
 		"https://lyricsplus.binimum.org",
-		"https://lyricsplus.prjkltla.my.id",
 	}
 }
 
@@ -119,7 +122,11 @@ func (c *Client) Get(ctx context.Context, trackName, artistName, albumName strin
 	if input.TrackName == "" {
 		return nil, ErrNotFound
 	}
-	binimum, binimumErr := c.getBinimum(ctx, input, duration, isrc)
+	var binimum *Result
+	var binimumErr error = ErrNotFound
+	if c.apiBaseURL != "" {
+		binimum, binimumErr = c.getBinimum(ctx, input, duration, isrc)
+	}
 	if binimum != nil && binimum.WordSynced {
 		return binimum, nil
 	}

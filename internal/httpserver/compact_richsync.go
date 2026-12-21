@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sillygru/music-utils/internal/db"
+	"github.com/sillygru/music-utils/internal/ttml"
 )
 
 // compactRichSync is the response representation of a parsed TTML rich
@@ -315,9 +316,19 @@ func readRichElementText(decoder *xml.Decoder) (string, error) {
 }
 
 type richSpanContext struct {
-	begin string
-	end   string
-	text  strings.Builder
+	begin     string
+	end       string
+	text      strings.Builder
+	auxiliary bool
+}
+
+func insideAuxiliaryRich(spans []richSpanContext) bool {
+	for _, span := range spans {
+		if span.auxiliary {
+			return true
+		}
+	}
+	return false
 }
 
 func readRichParagraph(decoder *xml.Decoder, start xml.StartElement) (compactRichLine, error) {
@@ -340,13 +351,14 @@ func readRichParagraph(decoder *xml.Decoder, start xml.StartElement) (compactRic
 			if strings.EqualFold(value.Name.Local, "span") {
 				begin, _ := richAttribute(value, "begin")
 				end, _ := richAttribute(value, "end")
-				spans = append(spans, richSpanContext{begin: begin, end: end})
+				role, _ := richAttribute(value, "role")
+				spans = append(spans, richSpanContext{begin: begin, end: end, auxiliary: ttml.AuxiliarySpan(role)})
 			}
 		case xml.EndElement:
 			if strings.EqualFold(value.Name.Local, "span") && len(spans) > 0 {
 				span := spans[len(spans)-1]
 				spans = spans[:len(spans)-1]
-				if text := strings.TrimSpace(span.text.String()); text != "" {
+				if text := strings.TrimSpace(span.text.String()); text != "" && !span.auxiliary && !insideAuxiliaryRich(spans) {
 					begin, beginOK := parseRichTime(span.begin)
 					end, endOK := parseRichTime(span.end)
 					if beginOK && endOK {
@@ -359,7 +371,9 @@ func readRichParagraph(decoder *xml.Decoder, start xml.StartElement) (compactRic
 				return line, nil
 			}
 		case xml.CharData:
-			lineText.Write([]byte(value))
+			if !insideAuxiliaryRich(spans) {
+				lineText.Write([]byte(value))
+			}
 			if len(spans) > 0 {
 				spans[len(spans)-1].text.Write([]byte(value))
 			}
