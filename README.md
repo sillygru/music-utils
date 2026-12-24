@@ -47,6 +47,9 @@ URL dumps (see [Seed dumps](#seed-dumps)) contain only factual data and links.
 - **Album tracklists** — `GET /api/album/get`, which also caches every track.
 - **Lyrics files** — `format=lrc|srt|ttml|txt` on `/api/lyrics/get`.
 - **Gzip** — responses over 1 KB are compressed for clients that accept it.
+- **Search by lyrics** — `GET /api/lyrics/find` finds a song from a line you
+  remember, among the lyrics already cached. The index adds about 15% to the
+  lyrics table.
 - **Match confidence** — single-song and album answers say how well they fit the
   request, from 0 to 1.
 - **Provider status** — `GET /api/stats/providers` shows which upstreams are
@@ -71,6 +74,7 @@ URL dumps (see [Seed dumps](#seed-dumps)) contain only factual data and links.
 | `GET /api/cover/album` | Album cover URL; resolves Last.fm → iTunes → Deezer on a miss and caches. |
 | `GET /api/lyrics/get` | Exact lyrics lookup; local-first with parallel multi-provider fallback (LRCLIB, BetterLyrics, KuGou, LyricsPlus, LrcRed, AMLL, Paxsenix, NetEase; YouTube, Limusic and SimpMusic via optional `video_id`). |
 | `GET /api/lyrics/search` | Multi-result lyrics search across the local catalog and the same providers (videoId hint for YouTube). |
+| `GET /api/lyrics/find` | Find a song by a line of its lyrics; local only. |
 | `POST /api/batch` | Metadata, covers, and lyrics for up to 50 tracks in one request; misses resolve in the background. |
 
 The previous `/api/get` and `/api/search` paths are intentionally removed.

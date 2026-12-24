@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-//go:embed metadata_schema.sql album_schema.sql lyrics_schema.sql lyrics_sync_schema.sql lyrics_search_schema.sql covers_schema.sql cover_search_schema.sql lyrics_optimization.sql cover_optimization.sql provider_fetch_schema.sql
+//go:embed metadata_schema.sql album_schema.sql lyrics_schema.sql lyrics_text_schema.sql lyrics_sync_schema.sql lyrics_search_schema.sql covers_schema.sql cover_search_schema.sql lyrics_optimization.sql cover_optimization.sql provider_fetch_schema.sql
 var schemaFS embed.FS
 
 var metadataColumns = []struct {
@@ -155,6 +155,9 @@ func ensureMetadataIndexes(ctx context.Context, tx *sql.Tx) error {
 // additive rich/word-synchronized variants table.
 func MigrateLyrics(ctx context.Context, database *sql.DB) error {
 	if err := migrateSchema(ctx, database, "lyrics_schema.sql"); err != nil {
+		return err
+	}
+	if err := migrateSchema(ctx, database, "lyrics_text_schema.sql"); err != nil {
 		return err
 	}
 	if err := migrateSchema(ctx, database, "lyrics_sync_schema.sql"); err != nil {

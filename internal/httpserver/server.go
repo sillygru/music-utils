@@ -240,6 +240,7 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 	coverGet := byISRC(getCoverTopHandler(metadataDB, coverDB, coverResolver, fallbacks, cfg.CoverFallbackEnabled))
 	mux.HandleFunc("GET /api/lyrics/get", lyricsGet)
 	mux.HandleFunc("GET /api/lyrics/search", searchLyricsHandler(bg, metadataDB, lyricsDB, providers, fallbacks))
+	mux.HandleFunc("GET /api/lyrics/find", findLyricsHandler(metadataDB, lyricsDB))
 	mux.HandleFunc("GET /api/metadata/get", metadataGet)
 	mux.HandleFunc("GET /api/metadata/search", searchMetadataHandler(bg, metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/get", coverGet)
@@ -269,6 +270,9 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 		watched := append([]*pacer.Shared{sharedItunes, sharedDeezer}, lyricsPace.leases()...)
 		go watchPacerDegradation(pacerCtx, logger, watched...)
 	}
+	bg.Go("lyrics text index", lyricsIndexTimeout, func(ctx context.Context) {
+		indexStoredLyrics(ctx, lyricsDB, logger)
+	})
 	jobWatch := newJobWatcher(metadataDB, metadataResolver, logger)
 	jobWatch.Start()
 	cleanup := sync.OnceFunc(func() {

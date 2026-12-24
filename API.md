@@ -55,6 +55,7 @@ console.log(data.plainLyrics);
 | `GET /api/cover/album` | Album cover top result, with provider results included |
 | `GET /api/lyrics/get` | Exact/top lyrics lookup; returns one object |
 | `GET /api/lyrics/search` | Multi-result lyrics search across the local catalog and enabled upstream providers |
+| `GET /api/lyrics/find` | Find a song by a line of its lyrics |
 | `POST /api/batch` | Metadata, covers, and lyrics for up to 50 tracks at once |
 | `GET /api/stats/requests-today` | Requests served in the last 24 hours (rolling window, opt-in) |
 | `GET /api/stats/metadata` | Songs with cached metadata (opt-in) |
@@ -638,6 +639,52 @@ curl 'https://music.gru0.dev/api/lyrics/search?q=no%20surprises&limit=20'
 
 Responses: `200` JSON array of lyrics objects (possibly empty) · `400`
 invalid input · `429` rate limited · `500` internal error.
+
+## `GET /api/lyrics/find`
+
+Finds songs by words from their lyrics. It searches the lyrics this instance
+already has and never asks upstream, so a song appears here once its lyrics have
+been looked up. (To search by title or artist, use `/api/lyrics/search`.)
+
+Query parameters: required `q`, the words you remember (the first 32 are used);
+optional `limit` from `1` to `50`, default `20`.
+
+```sh
+curl 'https://music.gru0.dev/api/lyrics/find?q=the%20river%20kept%20my%20secret'
+```
+
+```json
+[
+  {
+    "id": 42,
+    "trackName": "Lanterns",
+    "artistName": "Example Band",
+    "albumName": "Example Album",
+    "duration": 201,
+    "matchedLyrics": "The river kept my secret",
+    "exactMatch": true
+  }
+]
+```
+
+Each result has the fields of `/api/metadata/get`, plus the line or lines that
+matched. Get the full lyrics from `/api/lyrics/get`.
+
+- Songs containing exactly these words come first (`exactMatch: true`), across
+  line breaks too. After them come songs with the words close together in any
+  order.
+- From four words up, one of them may be wrong or misspelled.
+- Case, punctuation, and accents do not matter. Whole words are matched, so
+  `danc` does not find `dancing`.
+- Japanese and Chinese are written without spaces, so only a whole phrase as it
+  stands between spaces or punctuation is found.
+- After upgrading from a version without this endpoint, lyrics stored earlier
+  are indexed in the background, about 3,000 songs per second. They show up in
+  results as that proceeds.
+
+Responses: `200` JSON array (possibly empty) · `400` missing `q` or invalid
+`limit` · `429` rate limited · `503` the search took over five seconds · `500`
+internal error.
 
 ## `POST /api/batch`
 
