@@ -147,6 +147,16 @@ func (g *lyricsLookupGroup) lookup(ctx context.Context, key string, start func(c
 	}
 	g.mu.Unlock()
 
+	if batchLookupFrom(ctx) != nil {
+		// Nobody is holding a connection open for a batch lookup, so it takes
+		// the best of every provider instead of the first within the window.
+		select {
+		case <-job.done:
+		case <-ctx.Done():
+		}
+		return job.snapshot()
+	}
+
 	timer := time.NewTimer(lyricsResponseWait)
 	defer timer.Stop()
 	for {

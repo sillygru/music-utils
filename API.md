@@ -52,6 +52,7 @@ console.log(data.plainLyrics);
 | `GET /api/cover/album` | Album cover top result, with provider results included |
 | `GET /api/lyrics/get` | Exact/top lyrics lookup; returns one object |
 | `GET /api/lyrics/search` | Multi-result lyrics search across the local catalog and enabled upstream providers |
+| `POST /api/batch` | Metadata, covers, and lyrics for up to 50 tracks at once |
 | `GET /api/stats/requests-today` | Requests served in the last 24 hours (rolling window, opt-in) |
 | `GET /api/stats/metadata` | Songs with cached metadata (opt-in) |
 | `GET /api/stats/lyrics` | Songs with cached lyrics (opt-in) |
@@ -505,17 +506,89 @@ curl 'https://music.gru0.dev/api/lyrics/search?q=no%20surprises&limit=20'
 Responses: `200` JSON array of lyrics objects (possibly empty) · `400`
 invalid input · `429` rate limited · `500` internal error.
 
+## `POST /api/batch`
+
+Looks up as many as **50 tracks** in one request: metadata, covers, lyrics, or any mix.
+
+| Body field | Required | Description |
+| --- | --- | --- |
+| `tracks` | yes | 1–50 objects with `track_name` (required), `artist_name`, `album_name`, `duration`, `video_id`, and an optional string `id` that is echoed back. |
+| `include` | no | Any of `metadata`, `cover`, `lyrics`. Default `["metadata"]`. |
+| `include_rich_sync`, `sync_type` | no | As on `/api/lyrics/get` (`include_rich_sync` is a JSON boolean); applied to every track. |
+
+```sh
+curl -X POST 'https://music.gru0.dev/api/batch' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "include": ["metadata", "lyrics"],
+    "tracks": [
+      {"id": "1", "track_name": "No Surprises", "artist_name": "Radiohead"},
+      {"id": "2", "track_name": "Karma Police", "artist_name": "Radiohead"}
+    ]
+  }'
+```
+
+```json
+{
+  "pending": 1,
+  "retryAfter": 5,
+  "results": [
+    {
+      "id": "1",
+      "metadata": {"status": "ok", "data": {"id": 12, "trackName": "No Surprises"}},
+      "lyrics": {"status": "ok", "data": {"id": 12, "plainLyrics": "..."}}
+    },
+    {
+      "id": "2",
+      "metadata": {"status": "ok", "data": {"id": 13, "trackName": "Karma Police"}},
+      "lyrics": {"status": "pending"}
+    }
+  ]
+}
+```
+
+`results` has one entry per track, in request order. `data` is exactly what
+`/api/metadata/get`, `/api/cover/get` (song cover), or `/api/lyrics/get`
+returns for that track (shortened above). Each lookup has its own `status`, so
+one bad track never fails the batch:
+
+| `status` | Meaning |
+| --- | --- |
+| `ok` | Found; see `data`. |
+| `pending` | Not cached yet and being fetched in the background. Ask again. |
+| `not_found` | Nothing found. |
+| `invalid` | Bad input for this track; see `message`. |
+| `rate_limited`, `busy` | Not looked up: your upstream budget is spent, or the upstream queue is full. Ask again after this lookup's `retryAfter` seconds. |
+| `error` | Internal error. |
+
+Cached tracks are answered right away. When `pending` is above zero, wait
+`retryAfter` seconds and send **only the unfinished tracks** again, with the
+same fields: that picks up the running lookup instead of starting another.
+Uncached tracks resolve gradually because upstream sources are paced, so a
+large batch of them can take a few minutes.
+
+Responses: `200` with per-track statuses · `400` invalid body · `413` body over
+256 KB · `429` rate limited (the whole batch; nothing was looked up).
+
+**Every track counts as one request** toward the rate limits, whatever
+`include` asks for — see [Rate limits](#rate-limits).
+
 ## Rate limits
 
 Current public policy, applied per client IP:
 
 - **20 requests/second** and **600 requests/minute** on all `/api/*` endpoints.
+- **A batch counts as one request per track**, not one per call. A batch is
+  admitted whole or refused whole. One with more than 20 tracks borrows from the
+  following seconds: after 50 tracks, further requests get `429` for about two
+  seconds. A malformed batch counts as one request.
 - **Cache hits do not consume the stricter upstream budget below**, but every
   `/api/*` request counts toward the per-IP limits above.
 - Only requests that miss the cache and actually fetch from an upstream
   source count against a separate, stricter cap: **60 upstream-triggering
   requests/minute**. A client that repeatedly queries content the API does
-  not have will hit this second cap and receive `429`.
+  not have will hit this second cap and receive `429`. Batches spend this
+  budget per uncached lookup, exactly as single requests do.
 - When the shared upstream queue is saturated, new misses wait for a slot
   (up to `FALLBACK_QUEUE_WAIT_MS`) and then fail fast with `503` instead of
   queueing indefinitely — retry after the `Retry-After` interval.

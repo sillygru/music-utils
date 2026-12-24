@@ -39,6 +39,10 @@ URL dumps (see [Seed dumps](#seed-dumps)) contain only factual data and links.
   budget, and only record a negative when every provider actually answered. See
   [Batch jobs](#batch-jobs).
 
+- **Batch requests** — `POST /api/batch` looks up as many as 50 tracks at once. Cached
+  tracks answer immediately, misses are reported as `pending` and resolve in the
+  background, and rate limits count every track.
+
 ### Planned
 
 - Confidence scores and richer multi-value genre/tag storage.
@@ -57,6 +61,7 @@ URL dumps (see [Seed dumps](#seed-dumps)) contain only factual data and links.
 | `GET /api/cover/album` | Album cover URL; resolves Last.fm → iTunes → Deezer on a miss and caches. |
 | `GET /api/lyrics/get` | Exact lyrics lookup; local-first with parallel multi-provider fallback (LRCLIB, BetterLyrics, KuGou, LyricsPlus, LrcRed, AMLL, Paxsenix, NetEase; YouTube, Limusic and SimpMusic via optional `video_id`). |
 | `GET /api/lyrics/search` | Multi-result lyrics search across the local catalog and the same providers (videoId hint for YouTube). |
+| `POST /api/batch` | Metadata, covers, and lyrics for up to 50 tracks in one request; misses resolve in the background. |
 
 The previous `/api/get` and `/api/search` paths are intentionally removed.
 There are no aliases or compatibility redirects.
@@ -187,8 +192,8 @@ cold-lookup latency and has been removed.
 | `DB_MMAP_SIZE` | `536870912` | SQLite mmap size in bytes. |
 | `DB_CACHE_SIZE_KB` | `-64000` | SQLite page cache size. |
 | `DB_MAX_OPEN_CONNS` | `16` | SQLite connection pool limit. |
-| `RATE_LIMIT_PER_SEC` | `20` | Per-IP token-bucket rate. |
-| `RATE_LIMIT_PER_MIN` | `600` | Per-IP rolling-minute cap. |
+| `RATE_LIMIT_PER_SEC` | `20` | Per-IP token-bucket rate. Each track in a batch counts as one request. |
+| `RATE_LIMIT_PER_MIN` | `600` | Per-IP rolling-minute cap. Each track in a batch counts as one request. |
 | `FALLBACK_PER_MIN` | `60` | Per-IP cap on cache-missing requests that trigger provider fallback. |
 | `FALLBACK_MAX_QUEUE` | `50` | Max cache-missing requests inside the upstream layer; new misses fail fast with `503` when saturated. |
 | `FALLBACK_QUEUE_WAIT_MS` | `10000` | How long a cache-missing request waits for an upstream queue slot before failing fast with `503`. |

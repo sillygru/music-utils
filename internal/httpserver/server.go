@@ -230,16 +230,20 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 			mux.HandleFunc("GET "+statsSongsPath, statsSongsHandler(metadataDB))
 		}
 	}
-	mux.HandleFunc("GET /api/lyrics/get", getLyricsHandler(bg, metadataDB, lyricsDB, providers, lyricsMisses, fallbacks))
+	lyricsGet := getLyricsHandler(bg, metadataDB, lyricsDB, providers, lyricsMisses, fallbacks)
+	metadataGet := getMetadataHandler(metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled, autofill)
+	coverGet := getCoverTopHandler(metadataDB, coverDB, coverResolver, fallbacks, cfg.CoverFallbackEnabled)
+	mux.HandleFunc("GET /api/lyrics/get", lyricsGet)
 	mux.HandleFunc("GET /api/lyrics/search", searchLyricsHandler(bg, metadataDB, lyricsDB, providers, fallbacks))
-	mux.HandleFunc("GET /api/metadata/get", getMetadataHandler(metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled, autofill))
+	mux.HandleFunc("GET /api/metadata/get", metadataGet)
 	mux.HandleFunc("GET /api/metadata/search", searchMetadataHandler(bg, metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled))
-	mux.HandleFunc("GET /api/cover/get", getCoverTopHandler(metadataDB, coverDB, coverResolver, fallbacks, cfg.CoverFallbackEnabled))
+	mux.HandleFunc("GET /api/cover/get", coverGet)
 	mux.HandleFunc("GET /api/cover/artist", getEntityCoverSearchHandler(coverDB, coverResolver, fallbacks, db.CoverArtist, cfg.CoverFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/album", getEntityCoverSearchHandler(coverDB, coverResolver, fallbacks, db.CoverAlbum, cfg.CoverFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/search", searchCoverHandler(metadataResolver, coverResolver, coverDB, fallbacks, cfg.CoverFallbackEnabled))
 
 	limiter := newRateLimiter(cfg)
+	mux.HandleFunc("POST "+batchPath, batchHandler(bg, logger, limiter, metadataGet, coverGet, lyricsGet))
 	replayCache := newResponseCache(responseReplayTTL)
 	// Preflights bypass the stack. Replays count as activity but use no rate-limit tokens.
 	application := recoverMiddleware(corsMiddleware(autofill.trackActivity(replayCache.middleware(limiter.Handler(mux)))), logger)
@@ -487,7 +491,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 		header.Set("Access-Control-Allow-Origin", "*")
 		if r.Method == http.MethodOptions {
 			setOutcome(r, "preflight")
-			header.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+			header.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			header.Set("Access-Control-Allow-Headers", "*")
 			header.Set("Access-Control-Max-Age", "86400")
 			w.WriteHeader(http.StatusNoContent)

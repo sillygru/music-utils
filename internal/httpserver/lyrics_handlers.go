@@ -153,8 +153,20 @@ func getLyricsHandler(bg *background, metadataDB, lyricsDB *sql.DB, providers *l
 			}
 			skip := cacheState.skipSet()
 			clientKey := fallbacks.clientKey(r)
+			guard := fallbacks
+			if batchLookupFrom(r.Context()) != nil {
+				// A batch lookup can queue for longer than the fan-out may run,
+				// so it is admitted here, before the fan-out's clock starts.
+				release, status, retryAfter, ok := fallbacks.acquire(r)
+				if !ok {
+					writeUpstreamBlocked(w, r, status, retryAfter)
+					return true
+				}
+				defer release()
+				guard = nil
+			}
 			result := lookupGroup.lookup(r.Context(), missKey, func(ctx context.Context, publish func(lyricsLookupResult)) {
-				runParallelLyricsGet(ctx, publish, metadataDB, lyricsDB, providers, lyricsMisses, fallbacks, richRequested, clientKey, existing, lookupTrack, lookupArtist, lookupAlbum, duration, videoID, isrc, skip)
+				runParallelLyricsGet(ctx, publish, metadataDB, lyricsDB, providers, lyricsMisses, guard, richRequested, clientKey, existing, lookupTrack, lookupArtist, lookupAlbum, duration, videoID, isrc, skip)
 			})
 			if result.upstream > 0 {
 				setUpstreamDuration(r, result.upstream)

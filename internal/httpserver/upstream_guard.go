@@ -62,6 +62,8 @@ type fallbackGuard struct {
 	gate       *upstreamGate
 	trustProxy bool
 	queueWait  time.Duration
+	// batch is the lane batch lookups pass through before the gate.
+	batch chan struct{}
 }
 
 func newFallbackGuard(cfg config.Config) *fallbackGuard {
@@ -81,6 +83,7 @@ func newFallbackGuard(cfg config.Config) *fallbackGuard {
 		gate:       newUpstreamGate(cfg.FallbackMaxQueue),
 		trustProxy: cfg.TrustProxy,
 		queueWait:  queueWait,
+		batch:      make(chan struct{}, batchUpstreamSlots),
 	}
 }
 
@@ -105,11 +108,22 @@ func (g *fallbackGuard) acquireFor(ctx context.Context, key string) (release fun
 	if allowed, retry := g.budget.allow(key); !allowed {
 		return nil, http.StatusTooManyRequests, retry, false
 	}
-	release, ok := g.gate.acquire(ctx, g.queueWait)
+	leaveBatch := func() {}
+	if lookup := batchLookupFrom(ctx); lookup != nil {
+		lookup.markQueued()
+		select {
+		case g.batch <- struct{}{}:
+			leaveBatch = func() { <-g.batch }
+		case <-ctx.Done():
+			return nil, http.StatusServiceUnavailable, int(upstreamQueueRetryAfter), false
+		}
+	}
+	leaveGate, ok := g.gate.acquire(ctx, g.queueWait)
 	if !ok {
+		leaveBatch()
 		return nil, http.StatusServiceUnavailable, int(upstreamQueueRetryAfter), false
 	}
-	return release, 0, 0, true
+	return func() { leaveGate(); leaveBatch() }, 0, 0, true
 }
 
 // enter gates one upstream fallback attempt. When proceed is false the guard

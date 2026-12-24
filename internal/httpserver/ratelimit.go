@@ -92,6 +92,11 @@ func (l *rateLimiter) Handler(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// A batch is charged per track, which only its handler can count.
+		if r.Method == http.MethodPost && r.URL.Path == batchPath {
+			next.ServeHTTP(w, r)
+			return
+		}
 
 		ip := clientIP(r, l.config.TrustProxy)
 		if allowed, retryAfter := l.allow(ip); !allowed {
@@ -108,23 +113,42 @@ func (l *rateLimiter) Handler(next http.Handler) http.Handler {
 // meaningful when allowed is false. It is safe to call concurrently and is
 // reused by the fallback budget limiter.
 func (l *rateLimiter) allow(ip string) (allowed bool, retryAfter int) {
+	return l.allowN(ip, 1)
+}
+
+// allowN is allow for n requests at once: all of them are admitted and
+// recorded, or none. n must not exceed the per-minute limit. The per-second
+// limit admits any n while the client has allowance left and lets the rest be
+// owed: nothing more is admitted until the bucket has refilled past the debt.
+func (l *rateLimiter) allowN(ip string, n int) (allowed bool, retryAfter int) {
 	entry := l.entryFor(ip)
 	now := time.Now()
 
 	entry.lastSeen = now
 	entry.requests = recentRequests(entry.requests, now.Add(-time.Minute))
 
-	if len(entry.requests) >= l.config.RateLimitPerMin {
-		retryAfter := retryAfterWindow(entry.requests[0], now)
+	if excess := len(entry.requests) + n - l.config.RateLimitPerMin; excess > 0 {
+		// Room appears once the oldest excess requests leave the window.
+		blocking := min(excess, len(entry.requests)) - 1
+		retryAfter := 60
+		if blocking >= 0 {
+			retryAfter = retryAfterWindow(entry.requests[blocking], now)
+		}
 		entry.mu.Unlock()
 		return false, retryAfter
 	}
-	if !entry.perSec.Allow() {
+	if tokens := entry.perSec.TokensAt(now); tokens < 1 {
 		entry.mu.Unlock()
-		return false, 1
+		return false, max(1, int(math.Ceil((1-tokens)/float64(l.config.RateLimitPerSec))))
+	}
+	// One reservation cannot exceed the bucket size, but several can together.
+	for owed := n; owed > 0; owed -= l.config.RateLimitPerSec {
+		entry.perSec.ReserveN(now, min(owed, l.config.RateLimitPerSec))
 	}
 
-	entry.requests = append(entry.requests, now)
+	for range n {
+		entry.requests = append(entry.requests, now)
+	}
 	entry.mu.Unlock()
 	return true, 0
 }
