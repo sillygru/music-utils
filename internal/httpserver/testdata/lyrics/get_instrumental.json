@@ -9,7 +9,8 @@
       "artistName": "Test Artist",
       "albumName": "",
       "duration": 0,
-      "instrumental": true
+      "instrumental": true,
+      "confidence": 1
     }
   }
 ]

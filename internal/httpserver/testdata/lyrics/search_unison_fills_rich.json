@@ -253,6 +253,7 @@
       "albumName": "First Album",
       "duration": 200,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "first line\nsecond line",
       "syncedLyrics": "[00:01.00]Upstream words\n[00:03.00]second line\n",
       "richSync": {

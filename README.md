@@ -47,12 +47,14 @@ URL dumps (see [Seed dumps](#seed-dumps)) contain only factual data and links.
 - **Album tracklists** — `GET /api/album/get`, which also caches every track.
 - **Lyrics files** — `format=lrc|srt|ttml|txt` on `/api/lyrics/get`.
 - **Gzip** — responses over 1 KB are compressed for clients that accept it.
+- **Match confidence** — single-song and album answers say how well they fit the
+  request, from 0 to 1.
 - **Provider status** — `GET /api/stats/providers` shows which upstreams are
   failing or slow.
 
 ### Planned
 
-- Confidence scores and richer multi-value genre/tag storage.
+- Richer multi-value genre/tag storage.
 
 ## API
 

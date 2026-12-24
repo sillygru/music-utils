@@ -10,6 +10,7 @@
       "albumName": "First Album",
       "duration": 200,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "first line\nsecond line",
       "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n"
     }
@@ -25,6 +26,7 @@
       "albumName": "First Album",
       "duration": 200,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "first line\nsecond line",
       "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
       "richSync": {
@@ -84,6 +86,7 @@
       "albumName": "First Album",
       "duration": 200,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "first line\nsecond line",
       "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
       "richSync": {
@@ -143,6 +146,7 @@
       "albumName": "First Album",
       "duration": 200,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "first line\nsecond line",
       "syncedLyrics": "[00:01.00]first line\n[00:03.00]second line\n",
       "richSync": {

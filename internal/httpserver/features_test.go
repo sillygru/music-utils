@@ -133,7 +133,7 @@ func TestAlbumTracklist(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &album); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("album = %d %s", rec.Code, rec.Body)
 		}
-		if album.TrackCount != 2 || album.Duration != 30 || album.Year != 1999 || album.Tracks[0].TrackName != "First" || album.Tracks[0].ISRC != testISRC {
+		if album.TrackCount != 2 || album.Duration != 30 || album.Year != 1999 || album.Tracks[0].TrackName != "First" || album.Tracks[0].ISRC != testISRC || !strings.Contains(rec.Body.String(), `"confidence":1}`) {
 			t.Fatalf("album = %+v", album)
 		}
 	}

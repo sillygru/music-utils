@@ -22,6 +22,9 @@ func writeLyricsResponseJSON(w io.Writer, res lyricsResponse) error {
 	appendJSON("albumName", res.AlbumName)
 	appendJSON("duration", res.Duration)
 	appendJSON("instrumental", res.Instrumental)
+	if res.Confidence != nil {
+		appendJSON("confidence", *res.Confidence)
+	}
 	if res.PlainLyrics != "" {
 		appendJSON("plainLyrics", res.PlainLyrics)
 	}

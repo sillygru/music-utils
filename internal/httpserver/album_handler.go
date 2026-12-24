@@ -28,6 +28,12 @@ func getAlbumHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks *f
 			setOutcome(r, "miss")
 			writeJSON(w, http.StatusNotFound, apiError{Code: http.StatusNotFound, Message: "Album not found"})
 		}
+		respond := func(found *metadata.Album) {
+			writeJSON(w, http.StatusOK, struct {
+				*metadata.Album
+				Confidence *float64 `json:"confidence"`
+			}{found, albumConfidence(artist, album, found.ArtistName, found.AlbumName)})
+		}
 		key := canonicalPart(artist) + "\x00" + canonicalPart(album)
 
 		started := time.Now()
@@ -38,9 +44,13 @@ func getAlbumHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks *f
 			notFound()
 			return
 		case err == nil:
-			setOutcome(r, "local_hit")
-			writeJSON(w, http.StatusOK, json.RawMessage(cached))
-			return
+			var stored metadata.Album
+			if err := json.Unmarshal(cached, &stored); err == nil {
+				setOutcome(r, "local_hit")
+				respond(&stored)
+				return
+			}
+			// Unreadable, so it is resolved again and replaced.
 		case !errors.Is(err, sql.ErrNoRows):
 			setRequestIssue(r, slog.LevelError, err.Error())
 			setOutcome(r, "error")
@@ -85,7 +95,7 @@ func getAlbumHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks *f
 			}
 		}
 		setOutcome(r, "provider_fallback_hit")
-		writeJSON(w, http.StatusOK, found)
+		respond(found)
 	}
 }
 

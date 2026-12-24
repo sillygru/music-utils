@@ -34,6 +34,8 @@ type metadataResponse struct {
 	CoverURL                  string  `json:"coverUrl,omitempty"`
 	MetadataSource            string  `json:"metadataSource,omitempty"`
 	CoverURLSource            string  `json:"coverUrlSource,omitempty"`
+	// Confidence is set where one song answers one request; see trackConfidence.
+	Confidence *float64 `json:"confidence,omitempty"`
 }
 
 // trackNotFoundMessage is what a client sees when nothing could resolve a
@@ -66,13 +68,24 @@ func getMetadataHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks
 			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "duration must be a non-negative number"})
 			return
 		}
+		respond := func(track *db.Track) {
+			response := toMetadataResponse(track)
+			response.Confidence = trackConfidence(query, songMatch{title: track.Name, artist: track.ArtistName, album: track.AlbumName, duration: track.Duration})
+			if !track.MetadataChecked {
+				*response.Confidence = min(*response.Confidence, confidenceUnverified)
+			}
+			writeJSON(w, http.StatusOK, response)
+		}
 		if isrc != "" {
 			track, answered := findByISRC(w, r, database, resolver, fallbacks, fallbackEnabled, isrc)
 			if answered {
 				return
 			}
 			if track != nil {
-				writeJSON(w, http.StatusOK, toMetadataResponse(track))
+				response := toMetadataResponse(track)
+				// The code names this exact recording.
+				response.Confidence = confidenceValue(1)
+				writeJSON(w, http.StatusOK, response)
 				return
 			}
 			if name == "" {
@@ -111,7 +124,7 @@ func getMetadataHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks
 		}
 		if err == nil && local.MetadataChecked {
 			setOutcome(r, "local_hit")
-			writeJSON(w, http.StatusOK, toMetadataResponse(local))
+			respond(local)
 			return
 		}
 		if !fallbackEnabled || resolver == nil {
@@ -120,7 +133,7 @@ func getMetadataHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks
 				// exactly what the backfill is for.
 				queueBackfill(local.ID)
 				setOutcome(r, "local_partial_hit")
-				writeJSON(w, http.StatusOK, toMetadataResponse(local))
+				respond(local)
 				return
 			}
 			setOutcome(r, "miss")
@@ -144,7 +157,7 @@ func getMetadataHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks
 			if local != nil {
 				queueBackfill(local.ID)
 				setOutcome(r, "local_partial_hit")
-				writeJSON(w, http.StatusOK, toMetadataResponse(local))
+				respond(local)
 				return
 			}
 			// A definitive miss from every provider is not worth retrying, but
@@ -175,7 +188,7 @@ func getMetadataHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks
 		}
 		remote.ID = trackID
 		setOutcome(r, "provider_fallback_hit")
-		writeJSON(w, http.StatusOK, toMetadataResponse(remote))
+		respond(remote)
 	}
 }
 

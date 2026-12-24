@@ -24,6 +24,10 @@ type coverSearchResponse struct {
 	AlbumName   string `json:"albumName,omitempty"`
 	CoverURL    string `json:"coverUrl"`
 	CoverSource string `json:"coverUrlSource"`
+	// Confidence is set for the song answer of /api/cover/get only. Cached
+	// album and artist covers are stored under the requested name, so there is
+	// nothing left to compare it with.
+	Confidence *float64 `json:"confidence,omitempty"`
 }
 
 // coverTopResponse is the top-level object served by /api/cover/get for album

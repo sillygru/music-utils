@@ -42,6 +42,7 @@ type lyricsResponse struct {
 	AlbumName    string          `json:"albumName"`
 	Duration     float64         `json:"duration"`
 	Instrumental bool            `json:"instrumental"`
+	Confidence   *float64        `json:"confidence,omitempty"`
 	PlainLyrics  string          `json:"plainLyrics,omitempty"`
 	SyncedLyrics string          `json:"syncedLyrics,omitempty"`
 	RichSync     *richSyncResult `json:"richSync,omitempty"`
@@ -97,7 +98,10 @@ func getLyricsHandler(bg *background, metadataDB, lyricsDB *sql.DB, providers *l
 			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "format must be json, lrc, srt, ttml, or txt"})
 			return
 		}
-		respond := func(response lyricsResponse) { writeLyrics(w, r, format, response) }
+		respond := func(response lyricsResponse) {
+			response.Confidence = trackConfidence(query, songMatch{title: response.TrackName, artist: response.ArtistName, album: response.AlbumName, duration: response.Duration})
+			writeLyrics(w, r, format, response)
+		}
 		richRequested := includeRichSync(r)
 		cacheState := func(track, artist, album string) (*lyricsCacheState, error) {
 			return resolveLyricsCacheState(r.Context(), metadataDB, lyricsDB, track, artist, album, duration)

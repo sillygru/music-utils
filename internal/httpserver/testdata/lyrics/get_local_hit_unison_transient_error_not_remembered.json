@@ -13,6 +13,7 @@
       "albumName": "First Album",
       "duration": 200,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "first line\nsecond line"
     }
   },
@@ -30,6 +31,7 @@
       "albumName": "First Album",
       "duration": 200,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "first line\nsecond line"
     }
   }

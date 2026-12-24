@@ -79,6 +79,7 @@
       "albumName": "A",
       "duration": 180,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "remote plain"
     }
   }

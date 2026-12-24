@@ -175,6 +175,28 @@ with `providers` in `STATS_ENDPOINTS` (included in `all`).
 - Counts cover this server process only: they start over on a restart and do
   not include separately run batch jobs. Only enabled providers are listed.
 
+## Match confidence
+
+`/api/metadata/get`, `/api/lyrics/get`, `/api/album/get`, and song answers of
+`/api/cover/get` include `confidence`: how well the song that was found agrees
+with the one you asked for, from `0` to `1`. The same applies inside a batch.
+
+| `confidence` | Meaning |
+| --- | --- |
+| `0.9` and up | The names agree, apart from details such as a featured artist or a remaster note. |
+| `0.7`–`0.9` | Probably right: a small spelling difference, or a length that is off. |
+| below `0.7` | Worth checking: no artist was given, or the artist, title, or version differs. |
+
+- Send `artist_name`, and `duration` where accepted. A title alone scores about
+  `0.65` even when it matches, because many songs share a title.
+- A different version lowers the score: asking for a nightcore edit or a live
+  recording and getting the original gives about `0.6`.
+- Metadata found by `isrc` is always `1`. Metadata that no provider has
+  confirmed yet is at most `0.5`.
+- It compares names and lengths only. It cannot tell whether the lyrics
+  themselves are correct.
+- Search results, and album and artist covers, have no `confidence`.
+
 ## `GET /api/metadata/get`
 
 Exact song lookup by title and artist. Serves the cached record when

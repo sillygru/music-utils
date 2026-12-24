@@ -98,7 +98,8 @@ func getCoverTopHandler(metadataDB, coverDB *sql.DB, resolver *cover.Resolver, f
 			setCacheDuration(r, time.Since(cacheStart))
 			if lookupErr == nil && track.CoverURL != "" {
 				setOutcome(r, "local_hit")
-				writeJSON(w, http.StatusOK, coverSearchResponse{EntityType: kind.String(), TrackName: track.Name, ArtistName: track.ArtistName, AlbumName: track.AlbumName, CoverURL: track.CoverURL, CoverSource: track.CoverURLSource})
+				writeJSON(w, http.StatusOK, coverSearchResponse{EntityType: kind.String(), TrackName: track.Name, ArtistName: track.ArtistName, AlbumName: track.AlbumName, CoverURL: track.CoverURL, CoverSource: track.CoverURLSource,
+					Confidence: trackConfidence(query, songMatch{title: track.Name, artist: track.ArtistName, album: track.AlbumName})})
 				return
 			}
 			if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
@@ -156,7 +157,8 @@ func getCoverTopHandler(metadataDB, coverDB *sql.DB, resolver *cover.Resolver, f
 		}
 		setOutcome(r, "provider_fallback_hit")
 		if kind == cover.Song {
-			writeJSON(w, http.StatusOK, coverSearchResponse{EntityType: kind.String(), TrackName: result.TrackName, ArtistName: result.ArtistName, AlbumName: result.AlbumName, CoverURL: result.URL, CoverSource: result.Source})
+			writeJSON(w, http.StatusOK, coverSearchResponse{EntityType: kind.String(), TrackName: result.TrackName, ArtistName: result.ArtistName, AlbumName: result.AlbumName, CoverURL: result.URL, CoverSource: result.Source,
+				Confidence: trackConfidence(query, songMatch{title: result.TrackName, artist: result.ArtistName, album: result.AlbumName})})
 			return
 		}
 		writeJSON(w, http.StatusOK, coverTopResponse{

@@ -13,6 +13,7 @@
       "albumName": "Remote Album",
       "duration": 180,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "remote plain",
       "syncedLyrics": "[00:02.00]remote plain"
     }
@@ -28,6 +29,7 @@
       "albumName": "Remote Album",
       "duration": 180,
       "instrumental": false,
+      "confidence": 1,
       "plainLyrics": "remote plain",
       "syncedLyrics": "[00:02.00]remote plain"
     }
