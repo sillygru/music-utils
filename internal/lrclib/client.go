@@ -90,7 +90,7 @@ func NewWithPacer(baseURL, userAgent string, timeout time.Duration, pace pacer.W
 	return &Client{
 		baseURL:   baseURL,
 		userAgent: userAgent,
-		http:      &http.Client{Timeout: timeout, Transport: transport},
+		http:      &http.Client{Timeout: timeout, Transport: upstream.Transport(LeaseName, transport)},
 		pace:      pacer.OrDefault(pace, RequestInterval),
 	}, nil
 }

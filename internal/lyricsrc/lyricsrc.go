@@ -153,7 +153,7 @@ func NewHTTP(name, userAgent string, timeout time.Duration, pace pacer.Waiter, i
 	return &HTTP{
 		Name:      name,
 		UserAgent: userAgent,
-		Client:    &http.Client{Timeout: timeout},
+		Client:    &http.Client{Timeout: timeout, Transport: upstream.Transport(strings.ToLower(name), nil)},
 		Pace:      pacer.OrDefault(pace, interval),
 		NotFound:  notFound,
 		MaxBytes:  8 << 20,

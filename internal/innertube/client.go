@@ -73,7 +73,7 @@ func NewWithPacer(baseURL, apiKey, userAgent string, timeout time.Duration, pace
 		baseURL:   baseURL,
 		apiKey:    strings.TrimSpace(apiKey),
 		userAgent: userAgent,
-		http:      &http.Client{Timeout: timeout},
+		http:      &http.Client{Timeout: timeout, Transport: upstream.Transport("youtube", nil)},
 		pace:      pacer.OrDefault(pace, RequestInterval),
 	}, nil
 }

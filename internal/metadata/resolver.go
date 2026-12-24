@@ -38,6 +38,7 @@ type Resolver struct {
 	mu        sync.Mutex
 	cache     map[string]cachedEntry
 	inFlight  map[string]*lookupCall
+	albums    map[string]*albumCall
 }
 
 func NewResolver(providers ...Provider) *Resolver {
@@ -45,6 +46,7 @@ func NewResolver(providers ...Provider) *Resolver {
 		providers: providers,
 		cache:     make(map[string]cachedEntry),
 		inFlight:  make(map[string]*lookupCall),
+		albums:    make(map[string]*albumCall),
 	}
 }
 
@@ -134,7 +136,35 @@ func (r *Resolver) lookup(ctx context.Context, input Input, fresh bool) (*db.Tra
 
 func (r *Resolver) lookupOne(ctx context.Context, input Input, fresh bool) (*db.Track, error) {
 	input = normalizeInput(input)
-	key := cacheKey(input)
+	return r.ask(ctx, cacheKey(input), fresh, func(provider Provider) (*db.Track, error) {
+		track, err := provider.Lookup(ctx, input)
+		if err == nil && !trackMatchesInput(input, track) {
+			return nil, ErrNotFound
+		}
+		return track, err
+	})
+}
+
+// LookupISRC resolves a recording by its ISRC through the providers that can
+// look one up. Errors carry the same meaning as Lookup's.
+func (r *Resolver) LookupISRC(ctx context.Context, isrc string) (*db.Track, error) {
+	track, err := r.ask(ctx, "isrc\x00"+isrc, false, func(provider Provider) (*db.Track, error) {
+		if provider, ok := provider.(ISRCProvider); ok {
+			return provider.LookupISRC(ctx, isrc)
+		}
+		return nil, ErrNotFound
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The memoized value is shared; the caller gets its own to fill in.
+	result := *track
+	return &result, nil
+}
+
+// ask runs one memoized, coalesced walk over the providers. question returns
+// ErrNotFound when a provider has no acceptable answer.
+func (r *Resolver) ask(ctx context.Context, key string, fresh bool, question func(Provider) (*db.Track, error)) (*db.Track, error) {
 	r.mu.Lock()
 	if entry, ok := r.cache[key]; ok && !fresh && time.Now().Before(entry.expiresAt) {
 		r.mu.Unlock()
@@ -163,8 +193,8 @@ func (r *Resolver) lookupOne(ctx context.Context, input Input, fresh bool) (*db.
 		if provider == nil {
 			continue
 		}
-		track, err := provider.Lookup(ctx, input)
-		if err == nil && track != nil && trackMatchesInput(input, track) {
+		track, err := question(provider)
+		if err == nil && track != nil {
 			found = track
 			break
 		}

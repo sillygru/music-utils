@@ -3,6 +3,7 @@ package cover
 import (
 	"context"
 	"fmt"
+	"github.com/sillygru/music-utils/internal/upstream"
 	"io"
 	"net/http"
 	"regexp"
@@ -79,7 +80,7 @@ func NewLastfm(baseURL, userAgent string, timeout time.Duration) (*Lastfm, error
 	}
 	return &Lastfm{
 		base:   strings.TrimRight(baseURL, "/"),
-		client: &http.Client{Timeout: timeout},
+		client: &http.Client{Timeout: timeout, Transport: upstream.Transport("lastfm", nil)},
 		agent:  userAgent,
 		rate:   pacer.New(2 * time.Second),
 	}, nil

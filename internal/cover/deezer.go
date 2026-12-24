@@ -3,6 +3,7 @@ package cover
 import (
 	"context"
 	"fmt"
+	"github.com/sillygru/music-utils/internal/upstream"
 	"net/http"
 	"net/url"
 	"strings"
@@ -61,7 +62,7 @@ func NewDeezer(baseURL, userAgent string, timeout time.Duration, pace pacer.Wait
 	}
 	return &Deezer{
 		base:   strings.TrimRight(baseURL, "/"),
-		client: &jsonClient{client: &http.Client{Timeout: timeout}, agent: userAgent, rate: pace},
+		client: &jsonClient{client: &http.Client{Timeout: timeout, Transport: upstream.Transport("deezer", nil)}, agent: userAgent, rate: pace},
 	}, nil
 }
 

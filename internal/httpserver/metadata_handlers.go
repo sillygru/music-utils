@@ -51,9 +51,13 @@ func getMetadataHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks
 		candidates := names.Candidates(query.Get("track_name"), query.Get("artist_name"), query.Get("album_name"))
 		input := candidates[0]
 		name, album := input.TrackName, input.AlbumName
-		if name == "" {
+		isrc, ok := requestedISRC(w, r)
+		if !ok {
+			return
+		}
+		if name == "" && isrc == "" {
 			setOutcome(r, "bad_request")
-			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "track_name is required"})
+			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "track_name or isrc is required"})
 			return
 		}
 		duration, err := optionalDuration(query.Get("duration"))
@@ -61,6 +65,22 @@ func getMetadataHandler(database *sql.DB, resolver *metadata.Resolver, fallbacks
 			setOutcome(r, "bad_request")
 			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "duration must be a non-negative number"})
 			return
+		}
+		if isrc != "" {
+			track, answered := findByISRC(w, r, database, resolver, fallbacks, fallbackEnabled, isrc)
+			if answered {
+				return
+			}
+			if track != nil {
+				writeJSON(w, http.StatusOK, toMetadataResponse(track))
+				return
+			}
+			if name == "" {
+				setOutcome(r, "miss")
+				writeJSON(w, http.StatusNotFound, apiError{Code: http.StatusNotFound, Message: trackNotFoundMessage})
+				return
+			}
+			// Nobody knows the ISRC, but the names may still find the song.
 		}
 		// A request that leaves with nothing usable is the clearest signal that
 		// the automatic backfill has something worth doing, so the track is

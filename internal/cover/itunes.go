@@ -3,6 +3,7 @@ package cover
 import (
 	"context"
 	"fmt"
+	"github.com/sillygru/music-utils/internal/upstream"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -53,7 +54,7 @@ func NewITunes(baseURL, userAgent string, timeout time.Duration, pace pacer.Wait
 	return &ITunes{
 		base: strings.TrimRight(baseURL, "/"),
 		client: &jsonClient{
-			client: &http.Client{Timeout: timeout},
+			client: &http.Client{Timeout: timeout, Transport: upstream.Transport("itunes", nil)},
 			agent:  userAgent,
 			rate:   pace,
 		},

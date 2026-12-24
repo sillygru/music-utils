@@ -68,7 +68,7 @@ func NewITunes(baseURL, userAgent string, timeout time.Duration, pace pacer.Wait
 	return &ITunes{
 		baseURL:   strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		userAgent: userAgent,
-		client:    &http.Client{Timeout: timeout},
+		client:    &http.Client{Timeout: timeout, Transport: upstream.Transport("itunes", nil)},
 		pace:      pace,
 	}, nil
 }

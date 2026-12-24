@@ -67,7 +67,7 @@ func NewDeezer(baseURL, userAgent string, timeout time.Duration, pace pacer.Wait
 	return &Deezer{
 		baseURL:   strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		userAgent: userAgent,
-		client:    &http.Client{Timeout: timeout},
+		client:    &http.Client{Timeout: timeout, Transport: upstream.Transport("deezer", nil)},
 		pace:      pace,
 	}, nil
 }
@@ -159,10 +159,55 @@ func (c *Deezer) do(ctx context.Context, endpoint string, value any) error {
 	if err := upstream.CheckStatus(c.Name(), response); err != nil {
 		return err
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes)).Decode(value); err != nil {
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	if err != nil {
+		return fmt.Errorf("read Deezer response: %w", err)
+	}
+	if err := deezerError(body); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, value); err != nil {
 		return fmt.Errorf("decode Deezer response: %w", err)
 	}
 	return nil
+}
+
+// deezerError returns the failure Deezer reported in the body. It does so with
+// HTTP 200, so an exceeded quota would otherwise read as an empty result and be
+// remembered as a song that does not exist.
+func deezerError(body []byte) error {
+	var failure struct {
+		Error struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &failure) != nil || failure.Error.Code == 0 {
+		return nil
+	}
+	switch failure.Error.Code {
+	case 800: // no data
+		return ErrNotFound
+	case 4, 700: // quota, service busy
+		return &upstream.RateLimitError{Provider: "deezer", Status: http.StatusTooManyRequests}
+	}
+	return fmt.Errorf("Deezer error %d: %s", failure.Error.Code, failure.Error.Message)
+}
+
+// LookupISRC resolves the exact recording an ISRC identifies.
+func (c *Deezer) LookupISRC(ctx context.Context, isrc string) (*db.Track, error) {
+	var response deezerTrack
+	if err := c.do(ctx, c.baseURL+"/track/isrc:"+url.PathEscape(isrc), &response); err != nil {
+		return nil, err
+	}
+	if response.ID == 0 || strings.TrimSpace(response.Title) == "" {
+		return nil, ErrNotFound
+	}
+	track := trackFromDeezer(&response, Input{})
+	// Deezer may answer with an equivalent recording under another ISRC. The
+	// one asked for is kept, so the next request for it is a local hit.
+	track.ISRC = isrc
+	return track, nil
 }
 
 func bestDeezer(tracks []deezerTrack, input Input) *deezerTrack {

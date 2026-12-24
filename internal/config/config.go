@@ -494,7 +494,7 @@ func (c Config) Validate() error {
 var defaultUserAgent = "music-utils/" + version.Version + " (+https://gru0.dev)"
 
 // statsEndpointNames is the complete set of servable /api/stats/* endpoints.
-var statsEndpointNames = []string{"metadata", "lyrics", "covers", "total", "songs"}
+var statsEndpointNames = []string{"metadata", "lyrics", "covers", "total", "songs", "providers"}
 
 // envReader reads typed environment variables. An unset (or blank) variable
 // yields the default; a set but malformed one also yields the default and is

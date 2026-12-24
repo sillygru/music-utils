@@ -55,7 +55,7 @@ func NewWithPacer(baseURL, userAgent string, timeout time.Duration, pace pacer.W
 	return &Client{
 		baseURL:   baseURL,
 		userAgent: userAgent,
-		http:      &http.Client{Timeout: timeout},
+		http:      &http.Client{Timeout: timeout, Transport: upstream.Transport(LeaseName, nil)},
 		pace:      pacer.OrDefault(pace, RequestInterval),
 	}, nil
 }

@@ -5,18 +5,20 @@ import (
 	"net/http"
 
 	"github.com/sillygru/music-utils/internal/db"
+	"github.com/sillygru/music-utils/internal/upstream"
 )
 
 // API paths under /api/stats/ reporting how many songs are cached, split by
-// cache. Each endpoint is registered only when its name is selected through the
+// cache, and how the upstream providers are doing. Each endpoint is registered only when its name is selected through the
 // STATS_ENDPOINTS environment variable, and requests to /api/stats/* are never
 // written to the request log database (see requestLogger).
 const (
-	statsMetadataPath = "/api/stats/metadata"
-	statsLyricsPath   = "/api/stats/lyrics"
-	statsCoversPath   = "/api/stats/covers"
-	statsTotalPath    = "/api/stats/total"
-	statsSongsPath    = "/api/stats/songs"
+	statsMetadataPath  = "/api/stats/metadata"
+	statsLyricsPath    = "/api/stats/lyrics"
+	statsCoversPath    = "/api/stats/covers"
+	statsTotalPath     = "/api/stats/total"
+	statsSongsPath     = "/api/stats/songs"
+	statsProvidersPath = "/api/stats/providers"
 )
 
 // statsFailure reports a failed cache-count query as a generic 500 so the
@@ -126,4 +128,13 @@ func statsTotalHandler(metadataDB, lyricsDB, coverDB *sql.DB) http.HandlerFunc {
 			Covers   int64 `json:"covers"`
 		}{Total: metadata + lyrics + covers, Metadata: metadata, Lyrics: lyrics, Covers: covers})
 	}
+}
+
+// statsProvidersHandler reports how each upstream provider has been answering.
+func statsProvidersHandler(w http.ResponseWriter, r *http.Request) {
+	setOutcome(r, "local_hit")
+	writeJSON(w, http.StatusOK, struct {
+		WindowMinutes int               `json:"windowMinutes"`
+		Providers     []upstream.Health `json:"providers"`
+	}{WindowMinutes: upstream.HealthWindowMinutes, Providers: upstream.HealthSnapshot()})
 }

@@ -68,7 +68,7 @@ func NewWithPacer(searchBaseURL, lyricsBaseURL, userAgent string, timeout time.D
 		searchBaseURL: searchBaseURL,
 		lyricsBaseURL: lyricsBaseURL,
 		userAgent:     userAgent,
-		http:          &http.Client{Timeout: timeout},
+		http:          &http.Client{Timeout: timeout, Transport: upstream.Transport(LeaseName, nil)},
 		pace:          pacer.OrDefault(pace, RequestInterval),
 	}, nil
 }

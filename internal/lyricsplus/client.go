@@ -84,7 +84,7 @@ func NewWithPacer(apiBaseURL string, mirrors []string, userAgent string, timeout
 		apiBaseURL: apiBaseURL,
 		mirrors:    cleaned,
 		userAgent:  userAgent,
-		http:       &http.Client{Timeout: timeout},
+		http:       &http.Client{Timeout: timeout, Transport: upstream.Transport(LeaseName, nil)},
 		pace:       pacer.OrDefault(pace, RequestInterval),
 	}, nil
 }

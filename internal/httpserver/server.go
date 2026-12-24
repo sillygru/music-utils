@@ -228,16 +228,22 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 			mux.HandleFunc("GET "+statsTotalPath, statsTotalHandler(metadataDB, lyricsDB, coverDB))
 		case "songs":
 			mux.HandleFunc("GET "+statsSongsPath, statsSongsHandler(metadataDB))
+		case "providers":
+			mux.HandleFunc("GET "+statsProvidersPath, statsProvidersHandler)
 		}
 	}
-	lyricsGet := getLyricsHandler(bg, metadataDB, lyricsDB, providers, lyricsMisses, fallbacks)
+	byISRC := func(next http.Handler) http.HandlerFunc {
+		return resolveISRC(next, metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled)
+	}
+	lyricsGet := byISRC(getLyricsHandler(bg, metadataDB, lyricsDB, providers, lyricsMisses, fallbacks))
 	metadataGet := getMetadataHandler(metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled, autofill)
-	coverGet := getCoverTopHandler(metadataDB, coverDB, coverResolver, fallbacks, cfg.CoverFallbackEnabled)
+	coverGet := byISRC(getCoverTopHandler(metadataDB, coverDB, coverResolver, fallbacks, cfg.CoverFallbackEnabled))
 	mux.HandleFunc("GET /api/lyrics/get", lyricsGet)
 	mux.HandleFunc("GET /api/lyrics/search", searchLyricsHandler(bg, metadataDB, lyricsDB, providers, fallbacks))
 	mux.HandleFunc("GET /api/metadata/get", metadataGet)
 	mux.HandleFunc("GET /api/metadata/search", searchMetadataHandler(bg, metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/get", coverGet)
+	mux.HandleFunc("GET /api/album/get", getAlbumHandler(metadataDB, metadataResolver, fallbacks, cfg.MetadataFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/artist", getEntityCoverSearchHandler(coverDB, coverResolver, fallbacks, db.CoverArtist, cfg.CoverFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/album", getEntityCoverSearchHandler(coverDB, coverResolver, fallbacks, db.CoverAlbum, cfg.CoverFallbackEnabled))
 	mux.HandleFunc("GET /api/cover/search", searchCoverHandler(metadataResolver, coverResolver, coverDB, fallbacks, cfg.CoverFallbackEnabled))
@@ -246,7 +252,7 @@ func newServer(cfg config.Config, metadataDB, lyricsDB, coverDB *sql.DB, logger 
 	mux.HandleFunc("POST "+batchPath, batchHandler(bg, logger, limiter, metadataGet, coverGet, lyricsGet))
 	replayCache := newResponseCache(responseReplayTTL)
 	// Preflights bypass the stack. Replays count as activity but use no rate-limit tokens.
-	application := recoverMiddleware(corsMiddleware(autofill.trackActivity(replayCache.middleware(limiter.Handler(mux)))), logger)
+	application := recoverMiddleware(corsMiddleware(gzipMiddleware(autofill.trackActivity(replayCache.middleware(limiter.Handler(mux))))), logger)
 	server := &http.Server{
 		Addr:              ":" + normalizedPort(cfg.Port),
 		Handler:           requestLogger(application, logger, requestLogs, cfg.TrustProxy),

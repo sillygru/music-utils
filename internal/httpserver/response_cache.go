@@ -78,9 +78,13 @@ func (c *responseCache) middleware(next http.Handler) http.Handler {
 		rec := &recordingWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
 		if !rec.skip && r.Context().Err() == nil && replayableStatus(rec.status) {
+			header := w.Header().Clone()
+			// The body recorded here is the one from before compression, which
+			// happens further out and depends on each client.
+			header.Del("Content-Encoding")
 			c.set(key, cachedResponse{
 				status: rec.status,
-				header: w.Header().Clone(),
+				header: header,
 				body:   rec.body.Bytes(),
 			})
 		}

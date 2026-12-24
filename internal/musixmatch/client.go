@@ -49,7 +49,7 @@ func NewWithPacer(baseURL, apiKey, userAgent string, timeout time.Duration, pace
 	if strings.TrimSpace(apiKey) == "" || strings.TrimSpace(userAgent) == "" || timeout <= 0 {
 		return nil, fmt.Errorf("Musixmatch API key, user agent, and timeout are required")
 	}
-	return &Client{baseURL: baseURL, apiKey: strings.TrimSpace(apiKey), userAgent: userAgent, http: &http.Client{Timeout: timeout}, pace: pacer.OrDefault(pace, RequestInterval)}, nil
+	return &Client{baseURL: baseURL, apiKey: strings.TrimSpace(apiKey), userAgent: userAgent, http: &http.Client{Timeout: timeout, Transport: upstream.Transport(LeaseName, nil)}, pace: pacer.OrDefault(pace, RequestInterval)}, nil
 }
 
 // RequestInterval is how far apart two Musixmatch requests are spaced when the

@@ -71,7 +71,7 @@ func NewWithPacer(catalogBaseURL, lyricsBaseURL, storefront, userAgent string, m
 		storefront:     strings.ToLower(strings.TrimSpace(storefront)),
 		userAgent:      userAgent,
 		mediaTokens:    cleanTokens(mediaTokens),
-		http:           &http.Client{Timeout: timeout},
+		http:           &http.Client{Timeout: timeout, Transport: upstream.Transport("apple_music", nil)},
 		pace:           pacer.OrDefault(pace, RequestInterval),
 	}, nil
 }

@@ -94,6 +94,10 @@ CREATE INDEX IF NOT EXISTS idx_tracks_metadata_age ON tracks(COALESCE(metadata_c
 CREATE INDEX IF NOT EXISTS idx_tracks_lyrics_pending ON tracks(id) WHERE lyrics_checked = 0;
 CREATE INDEX IF NOT EXISTS idx_tracks_lyrics_age ON tracks(COALESCE(lyrics_checked_at,''), id);
 
+-- Serves lookups by ISRC. Partial because most rows that came from lyrics have
+-- none.
+CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL;
+
 CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
     name_lower, artist_name_lower, album_name_lower, genre_lower,
     content='tracks', content_rowid='id'

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-//go:embed metadata_schema.sql lyrics_schema.sql lyrics_sync_schema.sql lyrics_search_schema.sql covers_schema.sql cover_search_schema.sql lyrics_optimization.sql cover_optimization.sql provider_fetch_schema.sql
+//go:embed metadata_schema.sql album_schema.sql lyrics_schema.sql lyrics_sync_schema.sql lyrics_search_schema.sql covers_schema.sql cover_search_schema.sql lyrics_optimization.sql cover_optimization.sql provider_fetch_schema.sql
 var schemaFS embed.FS
 
 var metadataColumns = []struct {
@@ -48,11 +48,21 @@ var metadataIndexes = []string{
 	"idx_tracks_metadata_age ON tracks(COALESCE(metadata_checked_at,''), id)",
 	"idx_tracks_lyrics_pending ON tracks(id) WHERE lyrics_checked = 0",
 	"idx_tracks_lyrics_age ON tracks(COALESCE(lyrics_checked_at,''), id)",
+	"idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL",
 }
 
-// MigrateMetadata initializes the metadata database and upgrades the former
-// combined database without leaving a foreign key to the lyrics database.
+// MigrateMetadata initializes the metadata database: tracks and the album
+// tracklist cache.
 func MigrateMetadata(ctx context.Context, database *sql.DB) error {
+	if err := migrateTracks(ctx, database); err != nil {
+		return err
+	}
+	return migrateSchema(ctx, database, "album_schema.sql")
+}
+
+// migrateTracks creates the tracks schema or upgrades the former combined
+// database without leaving a foreign key to the lyrics database.
+func migrateTracks(ctx context.Context, database *sql.DB) error {
 	if database == nil {
 		return fmt.Errorf("database is nil")
 	}

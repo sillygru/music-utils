@@ -91,6 +91,13 @@ func getLyricsHandler(bg *background, metadataDB, lyricsDB *sql.DB, providers *l
 			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "duration must be a non-negative number"})
 			return
 		}
+		format, ok := parseLyricsFormat(query.Get("format"))
+		if !ok {
+			setOutcome(r, "bad_request")
+			writeJSON(w, http.StatusBadRequest, apiError{Code: http.StatusBadRequest, Message: "format must be json, lrc, srt, ttml, or txt"})
+			return
+		}
+		respond := func(response lyricsResponse) { writeLyrics(w, r, format, response) }
 		richRequested := includeRichSync(r)
 		cacheState := func(track, artist, album string) (*lyricsCacheState, error) {
 			return resolveLyricsCacheState(r.Context(), metadataDB, lyricsDB, track, artist, album, duration)
@@ -100,7 +107,7 @@ func getLyricsHandler(bg *background, metadataDB, lyricsDB *sql.DB, providers *l
 			// A provider tried within the ledger TTL cannot have new data, so a
 			// recently asked Unison is not asked again: the cache answers alone.
 			allowUpstream := !state.providerRecentlyTried("unison")
-			writeJSON(w, http.StatusOK, enrichLyricsResponse(r, state.track, state.lyrics, metadataDB, lyricsDB, providers, fallbacks, allowUpstream))
+			respond(enrichLyricsResponse(r, state.track, state.lyrics, metadataDB, lyricsDB, providers, fallbacks, allowUpstream))
 		}
 		serverError := func() {
 			setOutcome(r, "error")
@@ -143,7 +150,7 @@ func getLyricsHandler(bg *background, metadataDB, lyricsDB *sql.DB, providers *l
 				richResponse, ok := tryRichOnlyResponse(r, metadataDB, lyricsDB, providers, fallbacks, existing, lookupTrack, lookupArtist, lookupAlbum, duration)
 				if ok {
 					setOutcome(r, "rich_lyrics_fallback_hit")
-					writeJSON(w, http.StatusOK, richResponse)
+					respond(richResponse)
 				}
 				return ok
 			}
@@ -184,7 +191,7 @@ func getLyricsHandler(bg *background, metadataDB, lyricsDB *sql.DB, providers *l
 			} else {
 				setOutcome(r, "lrclib_fallback_hit")
 			}
-			writeJSON(w, http.StatusOK, response)
+			respond(response)
 			return true
 		}
 
@@ -604,7 +611,12 @@ func storeLyricsPlusRich(ctx context.Context, lyricsDB *sql.DB, trackID int64, t
 	return storeRichLyrics(ctx, lyricsDB, trackID, richJSON, "json", "word", "lyricsplus")
 }
 
+// includeRichSync reports whether the request wants word timing. TTML is the one
+// download format that can carry it.
 func includeRichSync(r *http.Request) bool {
+	if format, _ := parseLyricsFormat(r.URL.Query().Get("format")); format == lyricsTTML {
+		return true
+	}
 	value := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_rich_sync")))
 	return value == "1" || value == "true" || value == "yes"
 }

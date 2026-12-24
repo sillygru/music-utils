@@ -59,6 +59,7 @@ type batchRequest struct {
 
 type batchTrack struct {
 	ID         string  `json:"id"`
+	ISRC       string  `json:"isrc"`
 	TrackName  string  `json:"track_name"`
 	ArtistName string  `json:"artist_name"`
 	AlbumName  string  `json:"album_name"`
@@ -283,7 +284,7 @@ func batchHandler(bg *background, logger *slog.Logger, limiter *rateLimiter, met
 		for i, track := range request.Tracks {
 			t := &started[i]
 			if include["metadata"] {
-				t.metadata = lookups.start(r, metadataGet, track.target("/api/metadata/get", true), nil)
+				t.metadata = lookups.start(r, metadataGet, track.metadataTarget(), nil)
 				all = append(all, t.metadata)
 			}
 			if include["cover"] {
@@ -293,7 +294,13 @@ func batchHandler(bg *background, logger *slog.Logger, limiter *rateLimiter, met
 				all = append(all, t.cover)
 			}
 			if include["lyrics"] {
-				t.lyrics = lookups.start(r, lyricsGet, track.lyricsTarget(request), nil)
+				// Without a name the ISRC has to be resolved first, which the
+				// metadata lookup is already doing.
+				var after *batchLookup
+				if strings.TrimSpace(track.TrackName) == "" {
+					after = t.metadata
+				}
+				t.lyrics = lookups.start(r, lyricsGet, track.lyricsTarget(request), after)
 				all = append(all, t.lyrics)
 			}
 		}
@@ -401,12 +408,27 @@ func (t batchTrack) target(path string, withDuration bool) *url.URL {
 		}
 	}
 	set("track_name", t.TrackName)
+	if query.Get("track_name") == "" {
+		set("isrc", strings.ToUpper(t.ISRC))
+	}
 	set("artist_name", t.ArtistName)
 	set("album_name", t.AlbumName)
 	if withDuration && t.Duration != 0 {
 		set("duration", strconv.FormatFloat(t.Duration, 'f', -1, 64))
 	}
 	return &url.URL{Path: path, RawQuery: query.Encode()}
+}
+
+// metadataTarget always carries the ISRC: it is the better key when both an
+// ISRC and names are given.
+func (t batchTrack) metadataTarget() *url.URL {
+	target := t.target("/api/metadata/get", true)
+	if isrc := strings.ToUpper(strings.TrimSpace(t.ISRC)); isrc != "" {
+		query := target.Query()
+		query.Set("isrc", isrc)
+		target.RawQuery = query.Encode()
+	}
+	return target
 }
 
 func (t batchTrack) lyricsTarget(request batchRequest) *url.URL {

@@ -48,6 +48,12 @@ type Provider interface {
 	Lookup(ctx context.Context, input Input) (*db.Track, error)
 }
 
+// ISRCProvider resolves a recording by its ISRC. It is optional because only
+// some providers index it publicly.
+type ISRCProvider interface {
+	LookupISRC(ctx context.Context, isrc string) (*db.Track, error)
+}
+
 // SearchProvider returns multiple metadata matches from a single upstream
 // source. It is intentionally separate from Provider so small test providers
 // and future lookup-only integrations remain valid.

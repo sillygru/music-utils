@@ -42,6 +42,13 @@ URL dumps (see [Seed dumps](#seed-dumps)) contain only factual data and links.
 - **Batch requests** — `POST /api/batch` looks up as many as 50 tracks at once. Cached
   tracks answer immediately, misses are reported as `pending` and resolve in the
   background, and rate limits count every track.
+- **ISRC lookup** — metadata, song covers, lyrics, and batch tracks accept an
+  `isrc` instead of a name.
+- **Album tracklists** — `GET /api/album/get`, which also caches every track.
+- **Lyrics files** — `format=lrc|srt|ttml|txt` on `/api/lyrics/get`.
+- **Gzip** — responses over 1 KB are compressed for clients that accept it.
+- **Provider status** — `GET /api/stats/providers` shows which upstreams are
+  failing or slow.
 
 ### Planned
 
@@ -53,7 +60,8 @@ URL dumps (see [Seed dumps](#seed-dumps)) contain only factual data and links.
 | --- | --- |
 | `GET /api/healthz` | Health check|
 | `GET /api/version` | Running application version.|
-| `GET /api/metadata/get` | Exact song metadata lookup; local-first with iTunes + Deezer provider fallback. |
+| `GET /api/metadata/get` | Exact song metadata lookup by name or ISRC; local-first with iTunes + Deezer provider fallback. |
+| `GET /api/album/get` | Album details with its tracks in order; local-first, resolves Deezer then iTunes. |
 | `GET /api/metadata/search` | Multi-provider metadata search across the local catalog, iTunes, and Deezer. |
 | `GET /api/cover/get` | Song/album/artist cover URL; local-first, resolves iTunes/Deezer on a miss (songs and albums work without an artist). |
 | `GET /api/cover/search` | Free-text cover search across artists, albums, and songs, plus typed per-type search. |
@@ -219,7 +227,7 @@ cold-lookup latency and has been removed.
 | `REQUEST_LOG_UA_OPTIMIZE` | `true` | Collapse well-known client User-Agents (curl, wget, browsers, ...) to short tokens in the request log to save storage. |
 | `REQUEST_LOG_UA_SAVE_UNKNOWN` | `true` | When UA optimization is on and a User-Agent is unrecognized, save the full string (`true`) or drop it as empty (`false`). |
 | `REQUESTS_TODAY_ENABLED` | `false` | Serve `GET /api/stats/requests-today`, reporting requests logged in the last 24 hours (rolling window, seeded from the request log; its own polls excluded). |
-| `STATS_ENDPOINTS` | *(empty)* | Serve the `GET /api/stats/*` cache-count endpoints: a comma-separated subset of `metadata`, `lyrics`, `covers`, `total`, `songs`, or `all` for every endpoint. Empty enables none. Stats requests are never written to the request log database. |
+| `STATS_ENDPOINTS` | *(empty)* | Serve the `GET /api/stats/*` cache-count endpoints: a comma-separated subset of `metadata`, `lyrics`, `covers`, `total`, `songs`, `providers` (upstream success rate and speed), or `all` for every endpoint. Empty enables none. Stats requests are never written to the request log database. |
 | `LRCLIB_FALLBACK_ENABLED` | `true` | Enable LRCLIB fallback. |
 | `LRCLIB_BASE_URL` | `https://lrclib.net/api` | LRCLIB API base URL. |
 | `LRCLIB_USER_AGENT` | `music-utils/v0.6.0 (+https://gru0.dev)` | LRCLIB User-Agent. |

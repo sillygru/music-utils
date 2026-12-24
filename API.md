@@ -29,6 +29,8 @@ console.log(data.plainLyrics);
   `429` rate limited · `503` upstream temporarily busy · `500` internal error.
 - **Rate limits** apply per client IP (see [Rate limits](#rate-limits)).
   `429` and `503` responses carry a `Retry-After` header — honor it.
+- **Compression:** responses over 1 KB are gzipped for clients that send
+  `Accept-Encoding: gzip`. Browsers and most HTTP libraries do so on their own.
 - **CORS:** the API is callable directly from browsers
   (`Access-Control-Allow-Origin: *`).
 - **Etiquette:** send a descriptive `User-Agent` with contact information
@@ -44,6 +46,7 @@ console.log(data.plainLyrics);
 | `GET /api/healthz` | Health check (not rate limited) |
 | `GET /api/version` | Server version (not rate limited) |
 | `GET /api/metadata/get` | Exact metadata lookup; resolves upstream on a miss |
+| `GET /api/album/get` | Album details with its tracks in order |
 | `GET /api/metadata/search` | Multi-provider metadata search; returns several results |
 | `GET /api/metadata/get` | Top metadata result; returns one object |
 | `GET /api/cover/search` | Free-text or typed cover search across artists, albums, and songs |
@@ -59,6 +62,7 @@ console.log(data.plainLyrics);
 | `GET /api/stats/covers` | Cached cover entries, with song/album/artist breakdown (opt-in) |
 | `GET /api/stats/total` | Everything cached summed: metadata + lyrics + covers (opt-in) |
 | `GET /api/stats/songs` | Distinct individual track names cached (opt-in) |
+| `GET /api/stats/providers` | Recent success rate and speed of each upstream provider (opt-in) |
 
 ## `GET /api/healthz` and `GET /api/version`
 
@@ -92,7 +96,7 @@ request log database.
 
 How many songs are cached, split by cache. Each endpoint is individually
 **opt-in** through the `STATS_ENDPOINTS` environment variable
-(`metadata,lyrics,covers,total,songs`, or `all` for every endpoint) and
+(`metadata,lyrics,covers,total,songs,providers`, or `all` for every endpoint) and
 defaults to off; when an endpoint is not enabled it returns `404`. These are
 pure local cache counts — no upstream calls ever happen. Their requests are
 never written to the request log database, and they are subject to the same
@@ -137,6 +141,40 @@ Semantics:
 - `songs` — distinct individual track names cached (case-insensitive), so a
   song cached in several caches is still counted once.
 
+## `GET /api/stats/providers`
+
+How each upstream provider has been answering, to spot one that broke. Opt-in
+with `providers` in `STATS_ENDPOINTS` (included in `all`).
+
+```json
+{
+  "windowMinutes": 60,
+  "providers": [
+    {
+      "name": "deezer",
+      "status": "ok",
+      "requests": 120,
+      "successRate": 0.99,
+      "averageMs": 84,
+      "errors": {"timeout": 1},
+      "lastSuccess": "2026-12-24T18:00:00Z",
+      "lastFailure": "2026-12-24T17:21:09Z",
+      "lastError": "timeout"
+    }
+  ]
+}
+```
+
+- `status` — `ok`; `degraded` when under 90% of requests succeeded; `down` when
+  the last three all failed; `idle` when there were none in the window.
+- A provider answering that it does not have a song (HTTP 404) is a success.
+  Only the HTTP status is judged, so one that reports errors inside a `200`
+  response still counts as working.
+- `averageMs` is the time to a successful response, without time spent waiting
+  for a rate-limit slot.
+- Counts cover this server process only: they start over on a restart and do
+  not include separately run batch jobs. Only enabled providers are listed.
+
 ## `GET /api/metadata/get`
 
 Exact song lookup by title and artist. Serves the cached record when
@@ -151,8 +189,12 @@ says.
 
 Query parameters:
 
-- `track_name` — required.
-- `artist_name` — required.
+- `track_name` — required unless `isrc` is given.
+- `artist_name` — recommended.
+- `isrc` — optional exact recording code, such as `GBAYE9200070` (hyphens and
+  lower case are accepted). It is tried first; if nobody knows it and
+  `track_name` is given, the names are used instead. Uncached ISRCs are
+  resolved through Deezer.
 - `album_name` — optional narrowing hint.
 - `duration` — optional non-negative seconds hint.
 
@@ -200,6 +242,54 @@ Example response:
 
 Responses: `200` metadata object · `400` invalid/missing input · `404` not
 found · `429` rate limited · `503` upstream busy · `500` internal error.
+
+## `GET /api/album/get`
+
+An album's tracks in playing order. Served from cache when known; otherwise
+resolved through Deezer, then iTunes, and stored for 30 days. Its tracks are
+stored too, so looking them up afterwards (for example with
+[`/api/batch`](#post-apibatch)) finds their metadata in the cache.
+
+Query parameters: required `album_name`; optional `artist_name`, which is
+strongly recommended. Without an artist only an exact title matches; with one,
+an edition such as `OK Computer (Deluxe)` is accepted when the plain title is
+not available.
+
+```sh
+curl 'https://music.gru0.dev/api/album/get?artist_name=Radiohead&album_name=OK%20Computer'
+```
+
+```json
+{
+  "albumName": "OK Computer",
+  "artistName": "Radiohead",
+  "releaseDate": "1997-06-17",
+  "year": 1997,
+  "genre": "Alternative",
+  "duration": 3207,
+  "coverUrl": "https://…",
+  "source": "deezer",
+  "trackCount": 12,
+  "tracks": [
+    {
+      "discNumber": 1,
+      "trackNumber": 1,
+      "trackName": "Airbag",
+      "artistName": "Radiohead",
+      "duration": 287,
+      "isrc": "GBAYE9701274"
+    }
+  ]
+}
+```
+
+`trackNumber` restarts on every disc. `isrc` is present when the source is
+`deezer`; iTunes does not provide it. The first request for an album takes
+several paced upstream calls, so allow it around ten seconds.
+
+Responses: `200` album object · `400` missing `album_name` · `404` not found
+(remembered for 24 hours) · `429` rate limited · `503` upstream busy or failing ·
+`500` internal error.
 
 ## `GET /api/metadata/search`
 
@@ -255,6 +345,7 @@ required for songs and `album_name` for albums. `artist_name` is optional for
 songs and albums — when omitted, the title/album is searched on its own
 (iTunes and Deezer resolve name-only lookups; Last.fm still needs an artist).
 `artist_name` is required for `type=artist`.
+A request with an `isrc` and no `track_name` uses the names of that recording.
 
 Example response:
 
@@ -395,8 +486,8 @@ Musixmatch when enabled — races them within a 3s response window, and caches
 every result. Late providers that finish after the window still persist for
 later requests.
 
-Query parameters: required `track_name`; optional `artist_name`,
-`album_name`, non-negative `duration`, `include_rich_sync=true` with optional
+Query parameters: `track_name`, or an `isrc` on its own; optional
+`format` (see [Lyrics as a file](#lyrics-as-a-file)), `artist_name`, `album_name`, non-negative `duration`, `include_rich_sync=true` with optional
 `sync_type=word|syllable|richsync`, and optional `video_id` (YouTube videoId,
 `^[A-Za-z0-9_-]{6,16}$`; invalid values are ignored). Text providers receive
 at most `track_name`, `artist_name`, and `album_name`; `duration` is used
@@ -468,7 +559,27 @@ startup. Standard `plainLyrics` and clean `syncedLyrics` are always returned
 alongside `richSync` for client compatibility and fallbacks. Payloads without
 word-level timing are never treated or stored as word-synced rich lyrics.
 
-Responses: `200` lyrics object · `400` invalid/missing input · `404` not
+### Lyrics as a file
+
+Add `format` to get a file instead of JSON:
+
+| `format` | Contents |
+| --- | --- |
+| `json` | Default; the object above. |
+| `lrc` | Line-timed LRC with title, artist, and album tags. |
+| `srt` | SubRip subtitles, for video editors and players. |
+| `ttml` | TTML, with word timing when a provider has it (`include_rich_sync` is implied), otherwise line timing. |
+| `txt` | Plain text. |
+
+```sh
+curl -OJ 'https://music.gru0.dev/api/lyrics/get?track_name=No%20Surprises&artist_name=Radiohead&format=lrc'
+```
+
+Files are UTF-8 and named `Artist - Title.ext` through `Content-Disposition`.
+When only untimed lyrics are known, the timed formats answer `404`; `txt` still
+works. Errors are JSON in every format. Batches always return JSON.
+
+Responses: `200` lyrics object or file · `400` invalid/missing input · `404` not
 found (memoized for 24 hours) · `429` rate limited · `503` upstream busy ·
 `500` internal error.
 
@@ -512,7 +623,7 @@ Looks up as many as **50 tracks** in one request: metadata, covers, lyrics, or a
 
 | Body field | Required | Description |
 | --- | --- | --- |
-| `tracks` | yes | 1–50 objects with `track_name` (required), `artist_name`, `album_name`, `duration`, `video_id`, and an optional string `id` that is echoed back. |
+| `tracks` | yes | 1–50 objects with `track_name` or `isrc` (one is required), `artist_name`, `album_name`, `duration`, `video_id`, and an optional string `id` that is echoed back. |
 | `include` | no | Any of `metadata`, `cover`, `lyrics`. Default `["metadata"]`. |
 | `include_rich_sync`, `sync_type` | no | As on `/api/lyrics/get` (`include_rich_sync` is a JSON boolean); applied to every track. |
 

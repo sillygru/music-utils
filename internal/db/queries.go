@@ -59,6 +59,24 @@ func FindTrackMetadataExact(ctx context.Context, database *sql.DB, name, artist,
 	return track, nil
 }
 
+// FindTrackByISRC returns the best described track stored under an ISRC. The
+// same recording can sit on several albums, so more than one row may carry it.
+func FindTrackByISRC(ctx context.Context, database *sql.DB, isrc string) (*Track, error) {
+	if database == nil {
+		return nil, errors.New("metadata database is nil")
+	}
+	track := &Track{}
+	err := database.QueryRowContext(ctx, "SELECT "+trackColumns("tracks")+` FROM tracks WHERE isrc = ?
+ORDER BY metadata_checked DESC, COALESCE(cover_url,'') <> '' DESC, id LIMIT 1`, isrc).Scan(trackScanArgs(track)...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, sql.ErrNoRows
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find track by ISRC: %w", err)
+	}
+	return track, nil
+}
+
 // UpsertTrackMetadata stores provider metadata only in metadataDB.
 //
 // metadata_checked_at is restamped whenever the caller reports a definitive
